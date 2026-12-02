@@ -1,0 +1,13 @@
+services:
+  readcast:
+    build: .
+    image: readcast:latest
+    container_name: readcast
+    restart: unless-stopped
+    env_file: .env
+    # Only reachable from the host itself; `tailscale serve` publishes it to
+    # your tailnet over HTTPS. Nothing is exposed to your LAN or the internet.
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./data:/data

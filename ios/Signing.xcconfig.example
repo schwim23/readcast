@@ -1,0 +1,5 @@
+// Copy to Signing.xcconfig (git-ignored) and fill in.
+// Your Team ID is in Xcode > Settings > Accounts, or developer.apple.com > Membership.
+DEVELOPMENT_TEAM = ABCDE12345
+// Reverse-DNS prefix you own; bundle IDs become <prefix>.readcast and <prefix>.readcast.share
+BUNDLE_ID_PREFIX = com.yourname

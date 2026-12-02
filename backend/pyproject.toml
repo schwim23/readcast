@@ -1,0 +1,12 @@
+[project]
+name = "readcast"
+version = "0.1.0"
+description = "Self-hosted read-it-later backend: save a link, get clean text, a summary and audio."
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning", "ignore:SOCKS support"]
+
+[tool.ruff]
+line-length = 110

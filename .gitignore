@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+*.egg-info/
+
+# Backend runtime data and secrets
+backend/data/
+backend/.env
+.env
+
+# Xcode
+ios/*.xcodeproj/
+ios/build/
+xcuserdata/
+DerivedData/
+*.xcuserstate
+
+# macOS
+.DS_Store
+ios/Signing.xcconfig
+ios/Readcast/Info.plist
+ios/ShareExtension/Info.plist
+ios/Readcast/Readcast.entitlements
+ios/ShareExtension/ShareExtension.entitlements
