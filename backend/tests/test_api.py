@@ -132,3 +132,12 @@ def test_bad_audio_kind_is_404(client):
     art = client.post("/api/articles", json={"url": URL}).json()
     assert client.get(f"/api/articles/{art['id']}/audio/../../etc").status_code == 404
     assert client.get(f"/api/articles/{art['id']}/audio/podcast").status_code == 404
+
+
+def test_favicons_served_without_auth(client):
+    for path, kind in [("/favicon.ico", "image/x-icon"), ("/favicon.svg", "image/svg+xml"),
+                       ("/apple-touch-icon.png", "image/png")]:
+        r = client.get(path)
+        assert r.status_code == 200, path
+        assert r.headers["content-type"].startswith(kind)
+        assert len(r.content) > 100

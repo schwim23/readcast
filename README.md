@@ -1,4 +1,8 @@
-# Readcast
+<p align="center">
+  <img src="assets/logo/readcast-logo.svg" width="160" alt="Readcast logo">
+</p>
+
+<h1 align="center">Readcast</h1>
 
 A personal read-it-later app that turns saved articles into audio.
 
@@ -43,6 +47,7 @@ so nothing is exposed to the internet.
 | `ios/` | SwiftUI app and share extension (XcodeGen `project.yml`) |
 | `docs/PLAN.md` | Architecture, data flow, API, storage, model choices, v2 roadmap, backlog |
 | `docs/SETUP-SERVER.md` | Running the backend on your own machine, reached via Tailscale |
+| `assets/logo/` | Logo, app icon and favicon sources (SVG); `scripts/render_logo.py` renders the PNGs |
 | `docs/SETUP-XCODE.md` | Building and installing the app on your iPhone |
 
 ## Quickstart

@@ -99,7 +99,7 @@ cd backend
 python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements-dev.txt
 sudo apt install ffmpeg                  # or: brew install ffmpeg
-pytest                                   # 33 tests, no network or keys needed
+pytest                                   # 34 tests, no network or keys needed
 export READCAST_API_TOKEN=$(openssl rand -hex 32) READCAST_DATA_DIR=./data
 python -m readcast.voices ensure
 uvicorn readcast.main:app --reload --port 8080

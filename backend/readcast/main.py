@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hmac
 import logging
+from pathlib import Path
 from contextlib import asynccontextmanager
 from functools import partial
 
@@ -25,6 +26,14 @@ from .summarize import build_summarizer
 from .tts import build_engine
 from .urlguard import normalize_url
 from .worker import Worker
+
+STATIC_DIR = Path(__file__).parent / "static"
+ICONS = {
+    "favicon.ico": "image/x-icon",
+    "favicon.svg": "image/svg+xml",
+    "favicon-32.png": "image/png",
+    "apple-touch-icon.png": "image/png",
+}
 
 log = logging.getLogger("readcast")
 bearer = HTTPBearer(auto_error=False)
@@ -86,6 +95,19 @@ def create_app(settings: Settings | None = None, deps: Deps | None = None) -> Fa
             "tts_engine": deps.engine.name,
             "summarizer": deps.summarizer.name,
         }
+
+    def icon_route(name: str, media_type: str) -> None:
+        def serve() -> FileResponse:
+            return FileResponse(
+                STATIC_DIR / name,
+                media_type=media_type,
+                headers={"Cache-Control": "public, max-age=604800"},
+            )
+
+        app.add_api_route(f"/{name}", serve, methods=["GET"], include_in_schema=False)
+
+    for name, media_type in ICONS.items():  # no auth: browsers fetch these unprompted
+        icon_route(name, media_type)
 
     auth = [Depends(require_token)]
 
