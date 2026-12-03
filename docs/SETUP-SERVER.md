@@ -26,11 +26,11 @@ chmod 600 .env
 
 ```bash
 docker compose up -d --build
-docker compose logs -f        # first start downloads the Piper voice (~60 MB) once
+docker compose logs -f        # first start downloads the Kokoro voice model (~350 MB) once
 curl http://127.0.0.1:8080/health
 ```
 
-You should see `{"ok":true,...,"tts_engine":"piper","summarizer":"anthropic"}`.
+You should see `{"ok":true,...,"tts_engine":"kokoro","summarizer":"anthropic","chat":"anthropic"}`.
 
 The container runs as UID 1000. If `docker compose logs` shows a permission error on `/data`, run
 `sudo chown -R 1000:1000 ~/readcast/backend/data`.
@@ -56,14 +56,22 @@ because iOS requires HTTPS. In that case the API token is the only thing protect
 so keep it long and secret. The compose file binds to `127.0.0.1`, so run the proxy on the same
 machine or change that binding.
 
-Test from your Mac or another device on your tailnet:
+## 4. Open it in a browser
+
+On any device on your tailnet, open `https://your-server.<your-tailnet>.ts.net/` and paste the
+API token once to sign in. You get the same library, reader and player as the iPhone app: save
+links, read summaries and full text, play either audio at 0.8–2×, and pick up where you left off.
+The browser keeps a session cookie for 90 days (`READCAST_WEB_SESSION_DAYS`); Sign out clears it,
+and changing `READCAST_API_TOKEN` signs out every browser.
+
+Test the API from your Mac or another device on your tailnet:
 
 ```bash
 curl https://your-server.<your-tailnet>.ts.net/health
 curl -H "Authorization: Bearer <token>" https://your-server.<your-tailnet>.ts.net/api/articles
 ```
 
-## 4. Try a save from the command line
+## 5. Try a save from the command line
 
 ```bash
 TOKEN=<token>; BASE=https://your-server.<your-tailnet>.ts.net
@@ -78,6 +86,18 @@ curl -s -H "Authorization: Bearer $TOKEN" $BASE/api/articles | python3 -m json.t
 cd ~/readcast && git pull && cd backend && docker compose up -d --build
 ```
 
+### Changing the voice
+
+Set `READCAST_TTS_ENGINE` / `READCAST_KOKORO_VOICE` in `.env`, run `docker compose up -d`, then
+re-record what you've already saved (from the stored text; nothing is fetched again):
+
+```bash
+docker compose exec readcast python -m readcast.revoice --all     # or: ... revoice ID ID
+```
+
+Upgrading from a version that used Piper: an `.env` copied from the old example says
+`READCAST_TTS_ENGINE=piper`; change it to `kokoro` to get the natural voice.
+
 ## Settings worth knowing (`.env`)
 
 | Variable | Default | Notes |
@@ -86,11 +106,19 @@ cd ~/readcast && git pull && cd backend && docker compose up -d --build
 | `ANTHROPIC_API_KEY` | empty | Needed for summaries |
 | `READCAST_SUMMARIZER` | `anthropic` | `none` skips summaries |
 | `READCAST_SUMMARY_MODEL` | `claude-opus-5-5` | e.g. `claude-sonnet-5-5`, `claude-haiku-5-5` |
-| `READCAST_TTS_ENGINE` | `piper` | `edge` = Microsoft voices, sends text to Microsoft |
-| `READCAST_PIPER_VOICE` | `en_US-lessac-medium` | Any Piper voice name; downloaded on next start |
+| `READCAST_TTS_ENGINE` | `kokoro` | `piper` = lighter but robotic; `edge` = Microsoft voices, sends text to Microsoft |
+| `READCAST_KOKORO_VOICE` | `af_heart` | e.g. `am_michael`, `bf_emma`, `af_bella` |
+| `READCAST_KOKORO_SPEED` | `1.0` | 0.5–2.0 (the apps also have a speed control) |
+| `READCAST_CHAT` | `anthropic` | `none` turns off Discuss (chat about an article) |
+| `READCAST_CHAT_MODEL` | `claude-opus-5-5` | Model for Discuss |
+| `READCAST_CHAT_EFFORT` | `low` | `medium`/`high` think longer (slower, costs more) |
+| `READCAST_CHAT_MAX_SEARCHES` | `5` | Web searches allowed per answer (0 = article only) |
+| `READCAST_PIPER_VOICE` | `en_US-lessac-medium` | Used only with `piper` |
 | `READCAST_PIPER_LENGTH_SCALE` | `1.0` | Below 1 speaks faster (the app also has a speed control) |
 | `READCAST_EDGE_VOICE` | `en-US-AriaNeural` | Used only with `edge` |
 | `READCAST_ALLOW_PRIVATE_URLS` | `false` | `true` lets it fetch pages on your LAN |
+| `READCAST_WEB_SESSION_DAYS` | `90` | How long a browser stays signed in to the web client |
+| `READCAST_WEB_COOKIE_SECURE` | `true` | Keep on; browsers still accept it on `http://localhost` |
 
 ## Running without Docker (development)
 
@@ -99,7 +127,7 @@ cd backend
 python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements-dev.txt
 sudo apt install ffmpeg                  # or: brew install ffmpeg
-pytest                                   # 34 tests, no network or keys needed
+pytest                                   # 56 tests, no network or keys needed
 export READCAST_API_TOKEN=$(openssl rand -hex 32) READCAST_DATA_DIR=./data
 python -m readcast.voices ensure
 uvicorn readcast.main:app --reload --port 8080

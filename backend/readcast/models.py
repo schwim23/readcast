@@ -2,14 +2,75 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field, HttpUrl
+from pydantic import BaseModel, Field, HttpUrl, model_validator
 
 WORDS_PER_MINUTE = 238
 
 
 class SaveRequest(BaseModel):
-    url: HttpUrl
+    """Save a link, a link with the page as the phone saw it, or plain text.
+
+    - {url}: the server fetches the page (signed out).
+    - {url, html}: the page as Safari rendered it, signed in to your own subscriptions;
+      the server extracts it instead of fetching, so paywalled articles you can read work.
+    - {text, title?, url?}: plain text (a note, a pasted newsletter); nothing is fetched.
+    """
+
+    url: HttpUrl | None = None
     title: str | None = Field(default=None, max_length=500)
+    html: str | None = Field(default=None, max_length=8_000_000)
+    text: str | None = Field(default=None, max_length=400_000)
+
+    @model_validator(mode="after")
+    def _one_source(self) -> "SaveRequest":
+        if self.html is not None and self.text is not None:
+            raise ValueError("Send html or text, not both.")
+        if self.html is not None and self.url is None:
+            raise ValueError("A captured page needs its url.")
+        if self.url is None and not (self.text or "").strip():
+            raise ValueError("Send a url or some text.")
+        return self
+
+
+class ChatRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=4000)
+    conversation_id: str | None = Field(default=None, max_length=40)
+    voice: bool = False  # the answer will be spoken: shorter, no Markdown
+
+
+class SpeakRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=1500)
+
+
+class Source(BaseModel):
+    url: str
+    title: str
+
+
+class ChatMessageOut(BaseModel):
+    id: int
+    role: str
+    text: str
+    sources: list[Source]
+    voice: bool
+    created_at: str
+
+
+class ConversationOut(BaseModel):
+    id: str
+    article_id: str
+    title: str
+    message_count: int
+    created_at: str
+    updated_at: str
+
+
+class ConversationDetail(ConversationOut):
+    messages: list[ChatMessageOut]
+
+
+class WebSignIn(BaseModel):
+    token: str = Field(max_length=500)
 
 
 class ArticlePatch(BaseModel):

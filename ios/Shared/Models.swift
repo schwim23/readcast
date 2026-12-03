@@ -73,6 +73,50 @@ struct Health: Codable {
     let version: String
     let ttsEngine: String
     let summarizer: String
+    let chat: String?  // "anthropic" or "none"; absent on older servers
+}
+
+// MARK: Discuss (chat about an article)
+
+struct ChatSource: Codable, Hashable {
+    let url: String
+    let title: String
+}
+
+struct ChatMessage: Codable, Identifiable, Hashable {
+    let id: Int
+    let role: String  // "user" or "assistant"
+    let text: String
+    let sources: [ChatSource]
+    let voice: Bool
+    let createdAt: String
+
+    var isUser: Bool { role == "user" }
+}
+
+struct Conversation: Codable, Identifiable, Hashable {
+    let id: String
+    let articleId: String
+    let title: String
+    let messageCount: Int
+    let createdAt: String
+    let updatedAt: String
+}
+
+struct ConversationDetail: Codable {
+    let id: String
+    let articleId: String
+    let title: String
+    let messages: [ChatMessage]
+}
+
+/// One server-sent event from POST /api/articles/{id}/chat.
+enum ChatEvent {
+    case conversation(id: String, title: String)
+    case status(String)
+    case delta(String)
+    case done(ChatMessage)
+    case failed(String)
 }
 
 extension TimeInterval {

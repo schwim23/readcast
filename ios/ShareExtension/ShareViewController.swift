@@ -2,9 +2,9 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// Share sheet entry point: pulls the link out of what was shared, sends it to
-/// the server, and closes. If the server can't be reached, the link waits in
-/// the shared outbox and the app sends it on next launch.
+/// Share sheet entry point: takes what was shared (from Safari, the page as you see it;
+/// otherwise a link, or plain text), sends it to the server, and closes. If the server
+/// can't be reached, it waits in the shared outbox and the app sends it on next launch.
 final class ShareViewController: UIViewController {
     private let model = ShareModel()
 
@@ -38,46 +38,69 @@ final class ShareModel: ObservableObject {
     @Published var title: String?
 
     func run(items: [NSExtensionItem]) async {
-        guard let (url, title) = await Self.extractLink(from: items) else {
-            state = .failed("No link found in what you shared.")
+        guard let shared = await Self.extract(from: items) else {
+            state = .failed("Nothing to save in what you shared.")
             return
         }
-        self.title = title ?? url.host()
+        self.title = shared.title ?? shared.url?.host() ?? shared.text.map { String($0.prefix(80)) }
         guard let api = APIClient.shared else {
-            Outbox.add(url: url, title: title)
-            state = .queued("Open Readcast to finish setup; the link will be sent then.")
+            Outbox.add(url: shared.url, title: shared.title, html: shared.html, text: shared.text)
+            state = .queued("Open Readcast to finish setup; it will be sent then.")
             return
         }
         do {
-            _ = try await api.save(url: url, title: title, timeout: 12)
+            // A captured page can be a few MB, so give it longer than a bare link.
+            _ = try await api.save(url: shared.url, title: shared.title, html: shared.html, text: shared.text,
+                                   timeout: shared.html == nil ? 12 : 30)
             state = .saved
         } catch {
-            Outbox.add(url: url, title: title)
+            Outbox.add(url: shared.url, title: shared.title, html: shared.html, text: shared.text)
             state = .queued("Your server isn't reachable. Saved on the phone; it'll be sent when Readcast opens.")
         }
     }
 
-    /// Safari and most apps share a URL; some share plain text with a link inside.
-    static func extractLink(from items: [NSExtensionItem]) async -> (URL, String?)? {
+    struct Shared {
+        var url: URL?
+        var title: String?
+        var html: String?   // the page as Safari rendered it (signed in to your subscriptions)
+        var text: String?   // shared text with no link in it
+    }
+
+    /// In order of preference: the page Safari captured (ReadcastPreprocess.js), a URL,
+    /// text containing a link, then plain text saved as a note.
+    static func extract(from items: [NSExtensionItem]) async -> Shared? {
+        var fallback: Shared?
         for item in items {
-            let title = item.attributedContentText?.string.trimmingCharacters(in: .whitespacesAndNewlines)
+            let title = item.attributedContentText?.string.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
             for provider in item.attachments ?? [] {
+                if provider.hasItemConformingToTypeIdentifier(UTType.propertyList.identifier),
+                   let dict = try? await provider.loadItem(forTypeIdentifier: UTType.propertyList.identifier) as? NSDictionary,
+                   let page = dict[NSExtensionJavaScriptPreprocessingResultsKey] as? [String: Any],
+                   let urlString = page["url"] as? String, let url = URL(string: urlString),
+                   ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+                    let html = (page["html"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                    let pageTitle = (page["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+                    return Shared(url: url, title: pageTitle ?? title, html: html)
+                }
                 if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier),
                    let value = try? await provider.loadItem(forTypeIdentifier: UTType.url.identifier) {
-                    if let url = value as? URL, !url.isFileURL { return (url, title.nilIfEmpty) }
+                    if let url = value as? URL, !url.isFileURL { return Shared(url: url, title: title) }
                     if let data = value as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) {
-                        return (url, title.nilIfEmpty)
+                        return Shared(url: url, title: title)
                     }
                 }
                 if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier),
                    let value = try? await provider.loadItem(forTypeIdentifier: UTType.plainText.identifier),
-                   let text = value as? String, let url = firstLink(in: text) {
-                    return (url, title.nilIfEmpty)
+                   let text = value as? String {
+                    if let url = firstLink(in: text), text.count < 400 { return Shared(url: url, title: title) }
+                    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty, fallback == nil { fallback = Shared(title: title, text: trimmed) }
                 }
             }
-            if let text = title, let url = firstLink(in: text) { return (url, nil) }
+            if let text = title, let url = firstLink(in: text) { return Shared(url: url) }
+            if fallback == nil, let text = title, text.count > 40 { fallback = Shared(text: text) }
         }
-        return nil
+        return fallback
     }
 
     static func firstLink(in text: String) -> URL? {
@@ -89,8 +112,8 @@ final class ShareModel: ObservableObject {
     }
 }
 
-private extension Optional where Wrapped == String {
-    var nilIfEmpty: String? { (self?.isEmpty ?? true) ? nil : self }
+private extension String {
+    var nilIfEmpty: String? { isEmpty ? nil : self }
 }
 
 struct ShareView: View {

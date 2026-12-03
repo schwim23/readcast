@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Readcast</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="/web/app.css">
+  <script src="/web/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#/" aria-label="Readcast library">
+      <img src="/favicon.svg" alt="" width="28" height="28"><span>Readcast</span>
+    </a>
+    <form id="add-form" class="add-form" hidden>
+      <label class="sr-only" for="add-url">Save a link</label>
+      <input id="add-url" type="url" placeholder="Paste a link to save…" autocomplete="off" required>
+      <button type="submit">Save</button>
+      <button id="text-btn" type="button" class="ghost" title="Save pasted text instead of a link">Paste text</button>
+    </form>
+    <button id="signout" class="ghost" type="button" hidden>Sign out</button>
+  </header>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <main id="view" tabindex="-1">
+    <p class="muted center">Loading…</p>
+  </main>
+
+  <section id="player" class="player" aria-label="Audio player" hidden>
+    <div class="player-info">
+      <a id="p-title" class="p-title" href="#/"></a>
+      <span id="p-kind" class="p-kind muted"></span>
+    </div>
+    <div class="player-controls">
+      <button id="p-back" class="icon" type="button" aria-label="Back 15 seconds" title="Back 15 s">−15</button>
+      <button id="p-toggle" class="icon play" type="button" aria-label="Play">▶</button>
+      <button id="p-fwd" class="icon" type="button" aria-label="Forward 30 seconds" title="Forward 30 s">+30</button>
+      <span id="p-time" class="p-time muted">0:00</span>
+      <input id="p-seek" class="p-seek" type="range" min="0" max="0" step="1" value="0" aria-label="Position">
+      <span id="p-dur" class="p-time muted">0:00</span>
+      <label class="sr-only" for="p-rate">Speed</label>
+      <select id="p-rate" aria-label="Playback speed"></select>
+      <button id="p-close" class="icon" type="button" aria-label="Close player" title="Close">✕</button>
+    </div>
+    <audio id="audio" preload="metadata"></audio>
+  </section>
+</body>
+</html>

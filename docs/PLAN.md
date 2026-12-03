@@ -1,4 +1,4 @@
-# Readcast v1 plan and architecture
+# Readcast plan and architecture
 
 A personal read-it-later service. Share a link from the iPhone, and a small
 self-hosted server (any always-on machine with Docker) fetches it, keeps the clean text, writes a summary and
@@ -11,6 +11,12 @@ offline listening.
 - Server-side: fetch, extract readable text, summarize, text to speech, store, serve.
 - App: library, reader (summary and full text), audio player with background playback and
   lock-screen controls, speed control, resume position, offline downloads.
+- Web: the same library, reader and player in any browser, served by the server itself at `/`
+  (see "Web client" below). Built in v1.1.
+- Natural speech: Kokoro, an open model that runs on the server (v1.2, replacing Piper as default).
+- Discuss: text and voice Q&A about an article, on the web and iPhone (v1.2, see "Discuss").
+- Save more than links: the page as Safari shows it (so subscriptions you're signed in to work)
+  and plain text (v1.2, see "Saving paywalled pages and text").
 - Private by default: nothing is exposed to the internet; speech runs locally.
 
 Not in v1: PDFs, text or email intake (see v2), multi-user, accounts, sync of highlights.
@@ -33,11 +39,42 @@ Not in v1: PDFs, text or email intake (see v2), multi-user, accounts, sync of hi
                                                    Claude API (Anthropic)
 ```
 
+### Web client (`backend/readcast/static/web/`, built in v1.1)
+
+The server hosts a browser version of the app at `https://<machine>.<tailnet>.ts.net/`. It is three
+static files (`index.html`, `app.css`, `app.js`): plain JavaScript with no framework and no build
+step, served by FastAPI and calling the same `/api/*` routes as the iPhone app. Same features as the app:
+
+| iPhone app | Web client |
+|---|---|
+| Library: Unread / All / Offline | Unread / All / In progress (processing or failed); count; refreshes every 4 s while anything is processing, every 60 s otherwise, and when the tab comes back |
+| Save a link (share sheet, Add link) | "Paste a link to save…" box in the top bar |
+| Swipe: read/unread, delete; retry failed | Read / Delete / Retry buttons on each row and on the article page, plus Redo for finished articles |
+| Article: Summary and Article tabs | Same tabs; text is fetched once and cached for the session |
+| Player: summary or full, 0.8–2.0×, −15 / +30, scrubber | Same, in a bottom bar that stays put while you browse; speed remembered per browser |
+| Resume and progress sync | Starts the full article at the saved position; saves every 15 s, on pause, and when the tab is hidden or closed; finishing resets it and marks the article read |
+| Lock-screen / Now Playing controls | Media Session API (keyboard media keys, OS media controls, phone lock screen) |
+| Offline downloads | "Download audio" saves the `.m4a`; offline reading stays app-only |
+| Open original, share | Open original (new tab) |
+
+Keyboard: Space plays or pauses, J goes back 15 s, L goes forward 30 s. The layout works from
+phone width up.
+
+**Sign-in.** A browser can't put a bearer header on an `<audio>` request, so the web client uses a
+cookie. You paste the API token once; `POST /web/session` checks it and sets `readcast_session`, an
+HMAC of the token (so the token itself is never stored in the browser, and changing
+`READCAST_API_TOKEN` signs every browser out). The cookie is `HttpOnly`, `Secure`,
+`SameSite=Strict` and lasts `READCAST_WEB_SESSION_DAYS` (90 by default). Requests authenticated by
+the cookie that change anything must also send `X-Readcast-Web: 1`, which a cross-site page can't
+add without a CORS preflight the server never answers. The page is served with a strict
+Content-Security-Policy (no inline script, `'self'` only, no framing), and article text is only
+ever inserted as text, never as HTML.
+
 ### Backend (`backend/`, Python 3.12, FastAPI)
 
 | Module | Job |
 |---|---|
-| `main.py` | HTTP API, bearer-token auth, starts the worker |
+| `main.py` | HTTP API, bearer-token or web-session auth, serves the web client, starts the worker |
 | `db.py` | SQLite table `articles`: metadata and job state; atomic claim of the next job |
 | `worker.py` | One background thread; wakes on each save, polls every 5 s as a backstop, requeues half-done work after a restart |
 | `pipeline.py` | The stages for one article and the storage layout |
@@ -51,27 +88,32 @@ Not in v1: PDFs, text or email intake (see v2), multi-user, accounts, sync of hi
 
 | Piece | Job |
 |---|---|
-| `ShareExtension` | Pulls the URL out of the share (URL or text with a link), POSTs it with a 12 s timeout, falls back to the outbox |
-| `Shared/` | Models, API client, App Group config (server URL in shared defaults, token in the Keychain), outbox |
+| `ShareExtension` | From Safari, `ReadcastPreprocess.js` captures the rendered page and the extension sends `{url, title, html}`; otherwise a URL, text with a link, or plain text as a note. 12 s timeout (30 s with a page), falls back to the outbox |
+| `Shared/` | Models, API client (including the chat event stream), App Group config (server URL in shared defaults, token in the Keychain), outbox (links, captured pages and text, kept as files) |
 | `LibraryStore` | Article list, cached to disk so the app opens offline; refreshes every 4 s while anything is processing |
 | `AudioPlayer` | One `AVPlayer`: background audio, Now Playing and lock-screen controls, 0.8–2.0× speed, resume and progress sync |
 | `DownloadManager` | Saves audio and text per article in Application Support (excluded from iCloud backup) |
-| Views | Library (Unread / All / Offline), article (summary, full text, listen buttons), mini player, settings, add link |
+| `ChatStore` | One article's conversations: loads threads, streams an answer (`POST /chat`, server-sent events), keeps the saved copy |
+| `VoiceChat` | Hands-free talk: on-device `SFSpeechRecognizer` when supported, ends a question after a 1.6 s pause, speaks answers through `/api/speak` sentence by sentence (`ReplySpeaker`), listens again; tap the mic to interrupt. Switches the audio session to play-and-record while talking and back after |
+| Views | Library (Unread / All / Offline), article (summary, full text, listen buttons, Discuss), Discuss sheet, mini player, settings, add link or text |
 
 ## Data flow for one link
 
-1. **Share.** The extension sends `POST /api/articles {url, title}`. The server normalizes the URL
-   (drops `utm_*` and similar, fragments, trailing slashes); a link already saved is returned, not
-   duplicated, and a failed one is retried. New rows start as `queued` and wake the worker.
-2. **Fetch** (`fetching`). Up to 5 redirects, each hop re-checked by the URL guard; 8 MB cap; PDFs
-   and non-HTML refused with a clear message. The raw HTML is kept as `source.html`.
+1. **Share.** The extension sends `POST /api/articles {url, title}`, plus `html` when Safari
+   captured the page. The server normalizes the URL (drops `utm_*` and similar, fragments, trailing
+   slashes); a link already saved is returned, not duplicated, and a failed one is retried. A
+   captured page for a link already saved replaces it and re-runs it (a teaser becomes the full
+   article). New rows start as `queued` and wake the worker.
+2. **Fetch** (`fetching`). A captured page (`captured.html`) or text (`captured.txt`) is used as is,
+   with no network request. Otherwise: up to 5 redirects, each hop re-checked by the URL guard; 8 MB
+   cap; PDFs and non-HTML refused with a clear message. The raw HTML is kept as `source.html`.
 3. **Extract.** trafilatura pulls title, author, site, date and the article body, dropping
    navigation, ads and comments. Under 40 words fails with "paywalled or needs JavaScript".
 4. **Summarize** (`summarizing`). Claude writes a 2–4 sentence gist plus 3–5 key points, in plain text
    so it reads well and sounds right. A failed summary is recorded and the article carries on.
 5. **Speak** (`speaking`). Summary audio first (it's short, so it's playable soonest), then the full
    article with a spoken intro ("Title. By Author from Site."). Text is cleaned (no URLs, Markdown,
-   bullets), cut into ~2,000-character chunks, rendered by Piper, and joined by ffmpeg into mono AAC
+   bullets), cut into ~2,000-character chunks, rendered by Kokoro, and joined by ffmpeg into mono AAC
    at 64 kbps with `faststart` so streaming starts at once. Files are written atomically.
 6. **Ready.** The app shows durations, streams with HTTP Range (seek works), and can download.
 
@@ -82,9 +124,10 @@ Status values: `queued → fetching → summarizing → speaking → ready`, or 
 ```
 backend/data/                 (mounted at /data in the container)
 ├── readcast.db               SQLite, WAL mode
-├── voices/                   Piper voice models (downloaded on first start)
-│   └── en_US-lessac-medium.onnx(.json)
+├── voices/                   speech models (downloaded on first start, checksums pinned)
+│   └── kokoro/               kokoro-v1.0.onnx, voices-v1.0.bin (~350 MB)
 └── articles/<id>/
+    ├── captured.html|.txt    page or text sent from the phone (instead of fetching)
     ├── source.html           page as fetched
     ├── article.txt           extracted text
     ├── summary.m4a           spoken summary
@@ -96,19 +139,28 @@ Rough size: a 2,000-word article is about 13 minutes of audio, about 6 MB at 64 
 
 ## API
 
-All `/api/*` routes need `Authorization: Bearer <READCAST_API_TOKEN>`.
+All `/api/*` routes need `Authorization: Bearer <READCAST_API_TOKEN>`, or the web client's
+session cookie (plus `X-Readcast-Web: 1` on anything that isn't a GET).
 
 | Method and path | Purpose |
 |---|---|
 | `GET /health` | No auth. Version, TTS engine, summarizer |
-| `POST /api/articles` | Save `{url, title?}`. 201 new, 200 already saved |
+| `POST /api/articles` | Save `{url, title?}`, `{url, html, title?}` (page captured by the phone) or `{text, title?, url?}`. 201 new, 200 already saved |
 | `GET /api/articles?limit&offset&status&unread` | List, newest first: `{items, total}` |
 | `GET /api/articles/{id}` | One article (metadata, summary, audio info, read state, progress) |
 | `GET /api/articles/{id}/text` | Full extracted text, `text/plain` |
 | `GET /api/articles/{id}/audio/{summary\|full}` | `audio/mp4`, supports Range |
 | `PATCH /api/articles/{id}` | `{is_read?, progress_seconds?}` |
 | `POST /api/articles/{id}/retry` | Re-run a failed or finished article |
-| `DELETE /api/articles/{id}` | Delete row and files |
+| `DELETE /api/articles/{id}` | Delete row and files (and its conversations) |
+| `POST /api/articles/{id}/chat` | `{message, conversation_id?, voice?}` → server-sent events: `conversation`, `status`, `delta`, then `done` (saved answer with `sources`) or `error` |
+| `GET /api/articles/{id}/conversations` | That article's conversations, newest first |
+| `GET /api/conversations/{cid}` | One conversation with its messages (`role`, `text`, `sources`, `voice`) |
+| `DELETE /api/conversations/{cid}` | Delete a conversation |
+| `POST /api/speak` | `{text}` (≤ 1,500 chars) → `audio/wav`, spoken by the server's voice; used for spoken answers |
+| `GET /` | No auth. The web client (`/web/app.js`, `/web/app.css` are its assets; `/app` redirects here) |
+| `POST /web/session` | `{token}` → sets the browser session cookie. Needs `X-Readcast-Web: 1` |
+| `POST /web/signout` | Clears the cookie |
 
 FastAPI also serves interactive docs at `/docs` (behind nothing but Tailscale; the routes still need the token).
 
@@ -122,6 +174,8 @@ FastAPI also serves interactive docs at `/docs` (behind nothing but Tailscale; t
 - App-to-server auth is one long random bearer token (`openssl rand -hex 32`), compared in constant
   time. Tailscale is the network boundary; the token stops anything else on the tailnet.
 - The token lives in the iOS Keychain, shared with the extension through the App Group.
+- Browsers sign in once with the same token and get an HMAC-derived session cookie instead (see
+  "Web client").
 - Without Tailscale, any HTTPS reverse proxy with a valid certificate works; the token is then the
   only protection.
 
@@ -135,10 +189,24 @@ to `claude-sonnet-5-5` or `claude-haiku-5-5` to trade quality for cost; set
 `READCAST_SUMMARIZER=none` to skip summaries entirely. The prompt tells Claude to treat the article as
 data, so instructions planted in a page don't steer it.
 
-**Speech: Piper, `en_US-lessac-medium`, on the server.** Free, private (no text leaves your
-machine), and fast on CPU (roughly 10–30× real
-time on a modern x86 box). **Optional: edge-tts** (`READCAST_TTS_ENGINE=edge`): more natural voices and free, but the article text goes to
-Microsoft. Both write per-chunk files that ffmpeg joins, so switching is one setting.
+**Speech: Kokoro v1.0 (`af_heart` voice) on the server, through kokoro-onnx.** Chosen in
+December 2026 after a side-by-side listen against Piper (robotic), Microsoft Edge voices and the
+paid options. Free, private (no text leaves your machine) and natural-sounding; about 2–4× real time
+on a 16-core x86 box, so a 13-minute article takes 3–6 minutes in the background. The ~350 MB model
+downloads once, checked against pinned SHA-256 hashes. `READCAST_KOKORO_VOICE` picks the voice
+(`am_michael`, `bf_emma`, ...). Chat replies use a second engine instance so they never wait
+behind an article being recorded. After changing voice, `python -m readcast.revoice --all`
+re-records saved articles from their stored text.
+
+Alternatives considered (estimates at ~5 articles a day, ~2M characters a month): **Piper**
+(`READCAST_TTS_ENGINE=piper`, free, lighter, robotic); **edge-tts** (`edge`, free, natural, but text
+goes to Microsoft through an unofficial endpoint that can break); **Google Chirp 3 HD** (~$30/month,
+first 1M characters free); **OpenAI TTS** (~$30/month); **ElevenLabs** (most expressive,
+~$80–160/month). All engines write per-chunk files that ffmpeg joins, so adding one is small.
+
+**Discuss: Claude Opus 5.5 at low effort**, with the Anthropic server-side `web_search_20260209`
+(5 searches per answer by default) and `web_fetch_20260209` tools. Low effort keeps spoken answers
+quick; raise `READCAST_CHAT_EFFORT` for harder questions.
 
 **Extraction: trafilatura**: best precision of the Python extractors on news and
 blog pages.
@@ -148,25 +216,50 @@ blog pages.
 - Fetch or extraction problems mark the article `failed` with a plain-English reason; Retry re-queues.
 - Summary problems are non-fatal (`summary_error` is shown; audio still gets made).
 - A restart puts anything mid-flight back in the queue.
-- Sharing while the server is unreachable stores the link in the App Group outbox; the app sends it on
-  next open or refresh.
+- Sharing while the server is unreachable stores the link (or captured page or text) in the App
+  Group outbox; the app sends it on next open or refresh.
+- A chat answer that fails is reported in the thread and not saved, so the history stays valid; a
+  first question that fails leaves no empty conversation behind.
 
 ## Testing
 
-`backend/tests/` (pytest, 34 tests) runs the whole pipeline with a fake TTS engine that writes real
+`backend/tests/` (pytest, 56 tests) runs the whole pipeline with a fake TTS engine that writes real
 WAV files, so ffmpeg encoding, durations and HTTP Range streaming are exercised for real. It covers
 auth, de-duplication, failure and retry, summary failure, redirects into private addresses, PDF and
-size limits, extraction, chunking and the Claude request shape (with a fake client). CI runs it on
+size limits, extraction, chunking, the Claude request shape (with a fake client), and the web
+client's sign-in, cookie auth, CSRF header, sign-out and its page and security headers. Since v1.2
+it also covers Kokoro setup and `revoice`, chat streaming, storage and history replay (fake chatter),
+the Claude chat request shape, paused-turn resume and source extraction (fake streaming client),
+`/api/speak`, and saving captured pages (no fetch, teaser replaced) and plain text. CI runs it on
 every push (`.github/workflows/backend.yml`).
+
+## Saving paywalled pages and text (built in v1.2)
+
+**The problem.** The server fetches links signed out, so a paywalled article (NYT, WSJ, ...)
+either fails ("may be paywalled") or, worse, saves only the free teaser.
+
+**What we built: the phone sends the page it can already read.** When you share from Safari, the
+share extension's JavaScript preprocessing file (`ReadcastPreprocess.js`) runs in the page and
+returns `document.documentElement.outerHTML`: the page as Safari rendered it, signed in to your own
+subscriptions, after its scripts ran. The extension sends `{url, title, html}`; the server extracts
+the article from that HTML (trafilatura) and never fetches the link. Sharing again from Safari
+replaces a teaser or failed save of the same link. Pages over ~7.5 MB fall back to the link alone.
+Captured pages and text survive offline in the outbox (as files in the App Group container).
+
+**Text.** Shared text with no link, and text pasted in the app ("Save text") or the web client
+("Paste text"), is saved as `source_type='text'`; the first line becomes the title.
+
+**Considered and rejected: a server-side password vault** (the server stores your site logins and
+stays signed in). It would put the passwords to every subscription on one always-on machine, so a
+single compromise exposes them all; automated logins regularly trip CAPTCHAs, two-factor prompts
+and bot detection, so it would keep breaking; and most publishers' terms forbid automated logins.
+Capturing in Safari uses the session you already have on the phone, stores no credentials, and
+works on any site you can read there. Remaining gap: articles shared from other apps' in-app
+browsers (they don't run the preprocessing script) still go by link.
 
 ## v2: more ways in
 
-The table already has `source_type` (`url` now; `text` and `email` next).
-
-1. **Text intake.** `POST /api/articles` accepts `{text, title?}` as an alternative to `url`; the
-   pipeline skips fetch and extract. The share extension already accepts text; when the shared text
-   has no link, send the text itself. Also covers notes and pasted newsletters.
-2. **Email intake.** Forward newsletters to a dedicated address. Options, simplest first:
+1. **Email intake.** Forward newsletters to a dedicated address. Options, simplest first:
    - **Gmail label + poller (recommended):** a filter labels mail to `you+readcast@gmail.com`; a
      small job on the server polls that label every few minutes with the Gmail API (OAuth, read-only
      scope), turns each message's HTML into text (trafilatura handles HTML strings), saves it with
@@ -174,60 +267,54 @@ The table already has `source_type` (`url` now; `text` and `email` next).
    - Cloudflare Email Worker or Mailgun inbound route posting to the API (needs a public webhook,
      e.g. Tailscale Funnel on one path with its own token).
    For both: per-sender allowlist, strip tracking pixels and footers, keep the sender as `site_name`.
-3. **Also worth it later:** PDFs (`pymupdf`), a private podcast RSS feed so
+2. **Also worth it later:** PDFs (`pymupdf`), a private podcast RSS feed so
    Overcast or Apple Podcasts can play the queue, a multi-voice podcast-style digest of the day's
    saves, an MCP server so Claude Code can search the library, and Siri / Shortcuts "Save to Readcast".
 
-## Backlog: talk about what you saved
+## Discuss: talk about what you saved (built in v1.2)
 
-Ask questions about an article and get answers that start from the article itself, with Claude
-researching beyond it when the article doesn't say. Three surfaces, one backend.
+Ask questions about an article by typing or by voice, on the web client and the iPhone. Answers
+start from the article and Claude searches the web when the article doesn't cover something, saying
+which is which and listing the pages it used.
 
-**What it does**
+**How it works**
 
-- Text Q&A in the app: a "Discuss" tab on the article screen, threaded per article.
-- Text Q&A in a browser: the same conversation from a laptop, at a small page the server hosts.
-- Live voice discussion in the app: talk about the article hands-free, interrupting naturally.
-- Answers say which parts come from the article and which from the web, with links for the latter.
+- `POST /api/articles/{id}/chat` streams one turn as server-sent events. The request puts fixed
+  instructions, then the article (title, source, summary, full text) in the system prompt, marked as
+  data, with top-level automatic prompt caching so follow-ups re-read the article from cache.
+- Tools: `web_search_20260209` (`max_uses` = `READCAST_CHAT_MAX_SEARCHES`) and `web_fetch_20260209`,
+  both Anthropic server tools, so there is no tool loop on our side; a turn paused by the server-side
+  loop (`pause_turn`) is resumed up to 4 times. Server-side refusal fallbacks are on.
+- History is append-only: each turn stores exactly what was sent and received (`messages.content_json`,
+  API form, including thinking blocks and search results) and replays it unchanged, which keeps
+  preserved thinking valid. A readable copy (`text`, `sources`) is stored alongside for the apps.
+- Voice answers add a mid-conversation system message ("this will be spoken: short, no Markdown")
+  after the question, stored with the turn so the history stays append-only.
+- Sources: Claude's citations when present; with dynamic filtering the results pass through
+  server-side code and the answer usually has none, so we list the fetched pages and filtered search
+  results, preferring sites the answer names.
+- Spoken answers: clients split the streamed text into sentences and call `POST /api/speak` for
+  each (Kokoro, a separate engine instance), fetching the next while one plays.
 
-**Sketch of the approach**
+**Web client.** A Discuss tab on the article page: conversation picker, streamed answer, source
+links, "Read answers aloud", a mic button and "Start talking" (hands-free: listen, answer aloud,
+listen again; Stop ends it). Voice input uses the browser's Web Speech API (Chrome and Edge send the
+audio to Google for recognition; Safari uses Apple's; Firefox has none, so the mic is hidden).
 
-1. **Chat endpoint.** `POST /api/articles/{id}/chat {message, conversation_id?}` streams the reply
-   (server-sent events). Each turn calls Claude (Opus 5.5 by default, same setting style as
-   summaries) with:
-   - the article's title, source and full extracted text in the system prompt, marked as data to
-     answer from and never as instructions; cached with prompt caching so follow-ups are cheap;
-   - the article's summary, so short answers can lean on it;
-   - the server-side **web search** and **web fetch** tools, so Claude can look things up, check
-     claims and pull in newer information, citing what it used;
-   - optionally a `search_library` tool over the user's other saved articles ("what else have I
-     saved about this?"), backed by SQLite FTS5.
-   Conversations are stored in a new `conversations` / `messages` table keyed by article, and
-   `GET /api/articles/{id}/conversations` lists them so any device can pick up a thread.
-2. **App, text.** A Discuss tab with a chat view that streams tokens, shows citation links, and keeps
-   working offline for reading past conversations (new questions need the server).
-3. **Browser, text.** A minimal page served by the backend at `/discuss/{id}` (static HTML + JS
-   calling the same endpoint), reachable over Tailscale. It needs its own sign-in: a one-time
-   pairing code shown in the app that sets a cookie, so the API token never goes in a URL.
-4. **App, live voice.** Two stages:
-   - *First version, built from parts we have:* on-device speech recognition (Apple's Speech
-     framework) turns the question into text, the chat endpoint streams the answer, and the app
-     speaks it sentence by sentence as text arrives (AVSpeechSynthesizer, or Piper audio chunks from
-     the server). Tap or voice activity to interrupt. Works with the existing player's audio session,
-     and pauses article playback while you talk.
-   - *Later:* a true real-time speech-to-speech session for lower latency and natural barge-in, with
-     the server minting a short-lived session and holding the article context and tools. Pick the
-     provider when this is built; keep the chat endpoint as the source of truth for history.
-5. **"Ask about this" while listening.** A button in the player that opens voice discussion at the
-   current position, passing the surrounding paragraph so "what did they mean by that?" works.
+**iPhone.** "Discuss this article" opens a sheet with the same thread, a mic button (one spoken
+question, or interrupt a spoken answer) and Talk (hands-free). Recognition runs on-device when the
+phone supports it. Needs microphone and speech-recognition permission (strings in `project.yml`).
 
-**Things to decide or watch**
+**Backlog for Discuss**
 
-- Cost: web search and long articles add up; cap tool calls per turn and show a per-conversation
-  cost in Settings.
-- Safety: article text and search results are untrusted. Keep them as data in the prompt, give the
-  model no tools that change anything, and don't follow instructions found in either.
-- Privacy: questions and article text go to Anthropic (and search queries to its search provider);
-  say so in the app, and keep a per-article "don't discuss" switch for sensitive saves.
-- Tests: a fake Claude client that returns tool-use turns, so the endpoint, streaming, storage and
-  citation rendering are tested without network.
+- True real-time speech-to-speech (lower latency, natural barge-in while it talks), with the server
+  minting a short-lived session and holding the article context; keep `/chat` as the source of
+  truth for history.
+- "Ask about this" in the player: open voice discussion at the current position, passing the
+  surrounding paragraph so "what did they mean by that?" works.
+- A `search_library` tool over your other saves ("what else have I saved about this?"), backed by
+  SQLite FTS5.
+- Cost: each answer's usage (tokens, searches) is stored in `messages.usage_json`; show a
+  per-conversation cost in Settings and cap searches per day.
+- Privacy: questions and article text go to Anthropic (search queries to its search provider);
+  say so in the apps, and add a per-article "don't discuss" switch for sensitive saves.

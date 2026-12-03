@@ -11,6 +11,7 @@ struct ArticleDetailView: View {
     @State private var tab: Tab = .summary
     @State private var fullText: String?
     @State private var textError: String?
+    @State private var showDiscuss = false
 
     enum Tab: String, CaseIterable { case summary = "Summary", article = "Article" }
 
@@ -28,6 +29,13 @@ struct ArticleDetailView: View {
                             .foregroundStyle(.secondary)
                     }
                     listenButtons(article)
+                    if article.status == .ready || article.status == .speaking {
+                        Button { showDiscuss = true } label: {
+                            Label("Discuss this article", systemImage: "bubble.left.and.text.bubble.right")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                    }
                     Picker("View", selection: $tab) {
                         ForEach(Tab.allCases, id: \.self) { Text($0.rawValue) }
                     }
@@ -39,6 +47,7 @@ struct ArticleDetailView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar(article) }
             .task(id: article.status) { await loadText(article) }
+            .sheet(isPresented: $showDiscuss) { DiscussView(article: article) }
             .safeAreaInset(edge: .bottom) {
                 if player.article != nil { PlayerBar() }
             }

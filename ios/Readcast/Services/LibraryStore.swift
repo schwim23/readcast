@@ -61,6 +61,19 @@ final class LibraryStore {
         }
     }
 
+    /// Saves pasted text (a newsletter, a note) as an article to read or listen to.
+    func saveText(_ text: String, title: String?) async -> Bool {
+        guard let api else { errorMessage = APIError.notConfigured.errorDescription; return false }
+        do {
+            upsert(try await api.save(url: nil, title: title, text: text))
+            return true
+        } catch {
+            Outbox.add(url: nil, title: title, text: text)
+            errorMessage = "Saved offline; it will be sent when your server is reachable."
+            return false
+        }
+    }
+
     func setRead(_ article: Article, _ read: Bool) async {
         guard let api else { return }
         if let updated = try? await api.update(article.id, isRead: read) { upsert(updated) }

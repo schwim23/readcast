@@ -72,6 +72,26 @@ In Safari (or any app), tap Share and choose **Readcast**. If it isn't in the ro
 tap **More**, and add it to Favorites. The sheet says "Saved" and closes; the article shows up in
 the library as Fetching, Summarizing, Recording audio, then Ready.
 
+**Paywalled sites you subscribe to:** share from Safari while signed in. Readcast sends the page as
+Safari shows it, so the server gets the full article instead of the teaser. If an article saved
+earlier only got the teaser, open it in Safari and share it again; it's replaced. (Other apps'
+in-app browsers only share the link.)
+
+**Text:** share text with no link (from Notes, Mail, ...), or tap + in the app and choose **Text** to
+paste a newsletter or note.
+
+**Testing without the phone:** in Xcode pick the **ShareExtension** scheme, run it, choose Safari as
+the host app in the iOS Simulator, open a page and share it. The Simulator uses your Mac's network,
+so the Mac needs to be on Tailscale. To test the offline outbox, turn off Tailscale, share, then
+turn it back on and open Readcast.
+
+## 6. Discuss an article
+
+Open an article and tap **Discuss this article**. Type a question, or tap the mic to ask one out
+loud. **Talk** starts a hands-free back-and-forth: it listens, answers out loud with the same voice
+as the articles, and listens again; tap the mic to interrupt, **End talk** to stop. The first time,
+iOS asks for Microphone and Speech Recognition access; recognition runs on the phone when it can.
+
 ## Keeping Tailscale on
 
 In the Tailscale iOS app, turn on **VPN On Demand** so it reconnects by itself when you leave

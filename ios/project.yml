@@ -33,6 +33,8 @@ targets:
         CFBundleDisplayName: Readcast
         UILaunchScreen: {}
         UIBackgroundModes: [audio]
+        NSMicrophoneUsageDescription: Readcast listens when you ask a question about an article out loud.
+        NSSpeechRecognitionUsageDescription: Readcast turns your spoken questions into text, on your iPhone when it can.
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         ReadcastAppGroup: group.$(BUNDLE_ID_PREFIX).readcast
     entitlements:
@@ -47,7 +49,10 @@ targets:
     type: app-extension
     platform: iOS
     sources:
-      - ShareExtension
+      - path: ShareExtension
+        excludes: ["ReadcastPreprocess.js"]
+      - path: ShareExtension/ReadcastPreprocess.js
+        buildPhase: resources
       - Shared
     settings:
       base:
@@ -62,8 +67,12 @@ targets:
           NSExtensionPointIdentifier: com.apple.share-services
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
           NSExtensionAttributes:
+            # Safari runs this script on the page and passes the rendered page along, so
+            # articles you can read signed in (paywalled sites you subscribe to) save in full.
+            NSExtensionJavaScriptPreprocessingFile: ReadcastPreprocess
             NSExtensionActivationRule:
               NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsWebPageWithMaxCount: 1
               NSExtensionActivationSupportsText: true
     entitlements:
       path: ShareExtension/ShareExtension.entitlements

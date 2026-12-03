@@ -51,6 +51,33 @@ class FakeSummarizer:
         return self.result
 
 
+class FakeChatter:
+    """Streams a canned answer; records what it was given."""
+
+    name = "fake"
+
+    def __init__(self, answer: str = "The article says it charges in five minutes.", error: str | None = None):
+        self.answer, self.error = answer, error
+        self.calls: list[dict] = []
+
+    def stream(self, *, article, text, history, question, voice):
+        from readcast.chat import ChatError, Turn
+
+        self.calls.append(dict(article=article, text=text, history=history, question=question, voice=voice))
+        yield {"type": "status", "text": "Searching the web…"}
+        if self.error:
+            raise ChatError(self.error)
+        for word in self.answer.split(" "):
+            yield {"type": "delta", "text": word + " "}
+        rows = [{"role": "user", "content": question}]
+        if voice:
+            rows.append({"role": "system", "content": "spoken"})
+        rows.append({"role": "assistant", "content": [{"type": "text", "text": self.answer}]})
+        yield {"type": "done", "turn": Turn(rows=rows, text=self.answer,
+                                             sources=[{"url": "https://example.org/x", "title": "Example"}],
+                                             usage={"input_tokens": 10})}
+
+
 class FakeFetcher:
     def __init__(self, pages: dict[str, str] | None = None):
         self.pages = pages or {}
@@ -78,6 +105,8 @@ def deps(settings, article_html):
     d.engine = FakeEngine()
     d.summarizer = FakeSummarizer()
     d.fetcher = FakeFetcher({"https://news.example.com/battery": article_html})
+    d.chatter = FakeChatter()
+    d.speech_engine = FakeEngine()
     return d
 
 

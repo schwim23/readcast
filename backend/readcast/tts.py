@@ -1,8 +1,9 @@
 """Text to speech engines and audio assembly.
 
-Piper (default) runs fully on the server with the en_US-lessac-medium voice.
-Edge (optional) uses Microsoft's free neural voices; it sounds better but
-sends the text to Microsoft, so it is opt-in.
+Kokoro (default) is an open 82M-parameter model that runs fully on the server and
+sounds natural. Piper is the older, lighter local engine (more robotic). Edge
+(optional) uses Microsoft's free neural voices but sends the text to Microsoft,
+so it is opt-in.
 
 Every engine writes one audio file per chunk; ffmpeg joins the chunks into a
 single mono AAC .m4a, which iOS plays and streams natively.
@@ -15,6 +16,7 @@ import logging
 import shutil
 import subprocess
 import tempfile
+import threading
 import wave
 from pathlib import Path
 from typing import Protocol
@@ -70,6 +72,51 @@ class PiperEngine:
             voice.synthesize_wav(text, wav, syn_config=cfg)
 
 
+class KokoroEngine:
+    """Kokoro v1.0 through kokoro-onnx (onnxruntime on CPU). 24 kHz mono."""
+
+    name = "kokoro"
+    ext = "wav"
+    MODEL = "kokoro-v1.0.onnx"
+    VOICES = "voices-v1.0.bin"
+
+    def __init__(self, voice: str, voices_dir: Path, speed: float = 1.0, lang: str = "en-us"):
+        self.voice = voice
+        self.dir = voices_dir / "kokoro"
+        self.speed = speed
+        self.lang = lang
+        self._kokoro = None
+        self._lock = threading.Lock()  # the worker and voice chat may both speak
+
+    def _load(self):
+        if self._kokoro is None:
+            from kokoro_onnx import Kokoro  # imported lazily: heavy
+
+            model, voices = self.dir / self.MODEL, self.dir / self.VOICES
+            if not (model.exists() and voices.exists()):
+                raise TTSError("The Kokoro model isn't downloaded. Run: python -m readcast.voices ensure")
+            self._kokoro = Kokoro(str(model), str(voices))
+            if self.voice not in self._kokoro.get_voices():
+                raise TTSError(f"Kokoro has no voice named {self.voice!r}.")
+        return self._kokoro
+
+    def synthesize_chunk(self, text: str, out_path: Path) -> None:
+        import numpy as np
+
+        with self._lock:
+            kokoro = self._load()
+            try:
+                samples, rate = kokoro.create(text, voice=self.voice, speed=self.speed, lang=self.lang)
+            except Exception as e:  # noqa: BLE001 - normalize
+                raise TTSError(f"Kokoro failed: {e.__class__.__name__}") from e
+        pcm = (np.clip(samples, -1.0, 1.0) * 32767).astype("<i2").tobytes()
+        with wave.open(str(out_path), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(rate)
+            w.writeframes(pcm)
+
+
 class EdgeEngine:
     name = "edge"
     ext = "mp3"
@@ -99,6 +146,8 @@ class EdgeEngine:
 def build_engine(settings) -> TTSEngine:
     if settings.tts_engine == "edge":
         return EdgeEngine(settings.edge_voice)
+    if settings.tts_engine == "kokoro":
+        return KokoroEngine(settings.kokoro_voice, settings.voices_dir, settings.kokoro_speed)
     return PiperEngine(settings.piper_voice, settings.voices_dir, settings.piper_length_scale)
 
 

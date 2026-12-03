@@ -23,9 +23,12 @@ class Settings(BaseSettings):
     # Everything persistent lives under here (SQLite db, article folders, voices).
     data_dir: Path = Path("/data")
 
-    # Text to speech. "piper" is fully local (default). "edge" uses Microsoft's
-    # free neural voices and sends the text to Microsoft, so it is opt-in.
-    tts_engine: Literal["piper", "edge"] = "piper"
+    # Text to speech. "kokoro" (default) and "piper" run fully on the server; Kokoro
+    # sounds natural, Piper is lighter but robotic. "edge" uses Microsoft's free
+    # neural voices and sends the text to Microsoft, so it is opt-in.
+    tts_engine: Literal["kokoro", "piper", "edge"] = "kokoro"
+    kokoro_voice: str = "af_heart"  # e.g. am_michael, bf_emma, af_bella; see docs
+    kokoro_speed: float = Field(default=1.0, ge=0.5, le=2.0)
     piper_voice: str = "en_US-lessac-medium"
     piper_length_scale: float = 1.0  # < 1 is faster speech, > 1 slower
     edge_voice: str = "en-US-AriaNeural"
@@ -37,6 +40,13 @@ class Settings(BaseSettings):
     summary_model: str = "claude-opus-5-5"
     summary_effort: Literal["low", "medium", "high"] = "low"
 
+    # Discuss: chat about an article with Claude (needs ANTHROPIC_API_KEY), with web
+    # search for what the article doesn't cover. "none" turns it off.
+    chat: Literal["anthropic", "none"] = "anthropic"
+    chat_model: str = "claude-opus-5-5"
+    chat_effort: Literal["low", "medium", "high"] = "low"
+    chat_max_searches: int = Field(default=5, ge=0, le=20)  # web searches per answer
+
     # Crawling.
     allow_private_urls: bool = False  # True lets the server fetch LAN addresses
     fetch_timeout_seconds: float = 20.0
@@ -46,6 +56,11 @@ class Settings(BaseSettings):
         "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 "
         "(KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
     )
+
+    # Web client: how long a browser stays signed in, and whether the cookie is HTTPS-only.
+    # Keep secure on; browsers still accept it on http://localhost for development.
+    web_session_days: int = Field(default=90, ge=1, le=400)
+    web_cookie_secure: bool = True
 
     # Background worker.
     worker_enabled: bool = True

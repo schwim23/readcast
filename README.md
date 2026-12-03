@@ -4,33 +4,54 @@
 
 <h1 align="center">Readcast</h1>
 
-A personal read-it-later app that turns saved articles into audio.
+A personal read-it-later app that turns saved articles into natural-sounding audio, and lets you
+talk with Claude about what you saved, on your iPhone or in a browser.
 
-Share a link from Safari (or any app) to the Readcast iPhone app. A small self-hosted
-service crawls the page, keeps the clean text, writes a short summary with Claude, and
-renders both the summary and the full article to speech. The app lets you read the text, stream the audio, or download it for
-offline listening.
+Share a page from Safari (or any app) to Readcast. A small self-hosted server keeps the clean text,
+writes a short summary with Claude, and reads both the summary and the full article aloud with a
+natural local voice (Kokoro). Read, listen, download for offline, or open **Discuss** to ask
+questions about the article by typing or by voice.
 
 ```
-iPhone share sheet ──► Readcast app ──(HTTPS + token, via Tailscale)──► your server
-                                                                   ├─ fetch + extract (trafilatura)
-                                                                   ├─ summarize (Claude)
-                                                                   ├─ speak (Piper TTS → .m4a)
-                                                                   └─ store + serve (SQLite + files)
+iPhone share sheet ─┐                                             your server (Docker)
+Readcast iPhone app ├─(HTTPS + token or session, via Tailscale)──► ├─ capture or fetch + extract (trafilatura)
+Web browser ────────┘                                             ├─ summarize (Claude)
+                                                                  ├─ speak (Kokoro TTS → .m4a)
+                                                                  ├─ Discuss: chat with Claude + web search
+                                                                  └─ store + serve (SQLite + files, web client)
 ```
 
-## What's in v1
+## Features
 
-- Share extension: share a URL (or text containing one) straight to Readcast; links
-  queue in an outbox if the server is unreachable and send next time the app opens.
-- Library with Unread / All / Offline filters, swipe to mark read, retry or delete.
+**Saving**
+- Share sheet: from Safari, Readcast sends the page as you see it, so articles on sites you
+  subscribe to save in full instead of as a paywall teaser. From other apps it takes the link, or
+  text with no link as a note. Shares wait in an outbox when the server is unreachable.
+- Paste a link or text in the app or the web client.
+
+**Reading and listening**
+- Library with Unread / All / Offline filters (web: Unread / All / In progress); mark read, retry,
+  delete.
 - Article view with Summary and full Article tabs.
-- Player with summary or full audio, 0.8x to 2x speed, lock screen controls, and
-  resume from where you left off (progress syncs to the server).
-- Offline downloads of audio and text, with storage management in Settings.
+- Natural speech from Kokoro, an open model that runs on your server (free, private; Piper and
+  Microsoft Edge voices are optional). Summary and full-article audio.
+- Player with 0.8x to 2x speed, skip, lock-screen and media-key controls, and resume from where you
+  left off; progress syncs between the phone and browsers.
+- Offline downloads of audio and text on the iPhone.
 
-Text and email intake are planned for v2, and talking with Claude about what you saved (text in
-the app or a browser, and live voice) is on the backlog; see [docs/PLAN.md](docs/PLAN.md).
+**Discuss**
+- Ask questions about an article and get answers that start from the article; Claude searches the
+  web for what it doesn't cover and lists its sources.
+- By text, or by voice: ask one question out loud, or start a hands-free conversation that answers
+  aloud in the same voice and listens again. Conversations are saved per article and shared between
+  devices.
+
+**Web client**
+- Everything above in any browser on your tailnet at `https://your-server.<tailnet>.ts.net/`
+  (sign in once with the API token).
+
+Email intake, PDFs and a podcast feed are planned; see [docs/PLAN.md](docs/PLAN.md) for the
+architecture, model and voice choices, and the backlog.
 
 ## Where the backend runs
 
@@ -43,12 +64,12 @@ so nothing is exposed to the internet.
 
 | Path | What it is |
 |---|---|
-| `backend/` | Python FastAPI service, worker pipeline, Dockerfile, compose file, tests |
+| `backend/` | Python FastAPI service, worker pipeline, web client (`readcast/static/web/`), Dockerfile, compose file, tests |
 | `ios/` | SwiftUI app and share extension (XcodeGen `project.yml`) |
 | `docs/PLAN.md` | Architecture, data flow, API, storage, model choices, v2 roadmap, backlog |
-| `docs/SETUP-SERVER.md` | Running the backend on your own machine, reached via Tailscale |
+| `docs/SETUP-SERVER.md` | Running the backend on your own machine, reached via Tailscale; changing the voice; chat settings |
+| `docs/SETUP-XCODE.md` | Building and installing the app on your iPhone; testing sharing, page capture and Discuss |
 | `assets/logo/` | Logo, app icon and favicon sources (SVG); `scripts/render_logo.py` renders the PNGs |
-| `docs/SETUP-XCODE.md` | Building and installing the app on your iPhone |
 
 ## Quickstart
 
@@ -57,7 +78,8 @@ build the iOS app in Xcode on your Mac. The two only meet through your phone, ov
 
 1. **Server:** follow [docs/SETUP-SERVER.md](docs/SETUP-SERVER.md)
    (`.env`, `docker compose up -d --build`, `tailscale serve --bg 8080`).
-2. **iPhone:** follow [docs/SETUP-XCODE.md](docs/SETUP-XCODE.md)
+2. **Browser:** open `https://your-server.<tailnet>.ts.net/` and paste the token.
+3. **iPhone:** follow [docs/SETUP-XCODE.md](docs/SETUP-XCODE.md)
    (`xcodegen`, set your Team ID, run on device), then enter your
    `https://your-server.<tailnet>.ts.net` URL and token in Settings.
 
@@ -65,9 +87,13 @@ build the iOS app in Xcode on your Mac. The two only meet through your phone, ov
 
 | Name | Where it goes | How to get it |
 |---|---|---|
-| `READCAST_API_TOKEN` | `backend/.env` and the app's Settings | `openssl rand -hex 32` |
-| `ANTHROPIC_API_KEY` | `backend/.env` | console.anthropic.com (optional; set `READCAST_SUMMARIZER=none` to skip summaries) |
+| `READCAST_API_TOKEN` | `backend/.env`, the app's Settings, and the web sign-in | `openssl rand -hex 32` |
+| `ANTHROPIC_API_KEY` | `backend/.env` | console.anthropic.com. Used for summaries and Discuss (optional: `READCAST_SUMMARIZER=none` and `READCAST_CHAT=none` turn them off) |
 | Apple Team ID | `ios/Signing.xcconfig` | Xcode > Settings > Accounts |
+
+The voice needs no key: the Kokoro model (about 340 MB) downloads on first start and is checked
+against pinned SHA-256 hashes. On the iPhone, talking in Discuss asks for Microphone and Speech
+Recognition permission; speech is recognized on the device when it supports that.
 
 Secrets stay in gitignored files (`backend/.env`, `ios/Signing.xcconfig`). The token is
 stored in the iOS Keychain.
@@ -78,5 +104,9 @@ stored in the iOS Keychain.
 cd backend
 python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements-dev.txt   # needs ffmpeg on PATH for the audio tests
-python -m pytest -q
+python -m pytest -q                   # 56 tests; no network or API key needed
 ```
+
+After changing the voice settings, re-render existing audio with
+`docker compose exec readcast python -m readcast.revoice --all`
+(see [docs/SETUP-SERVER.md](docs/SETUP-SERVER.md)).

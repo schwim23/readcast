@@ -182,3 +182,154 @@ def test_claim_is_fifo_and_stale_work_is_requeued(tmp_path):
     assert claimed["id"] == a["id"] and claimed["status"] == "fetching" and claimed["attempts"] == 1
     assert db.requeue_stale() == 1
     assert db.get(a["id"])["status"] == "queued"
+
+
+# ---------- Kokoro engine and revoice ----------
+
+def test_kokoro_is_the_default_engine_and_needs_its_model(tmp_path):
+    from readcast.config import Settings
+    from readcast.tts import KokoroEngine, TTSError, build_engine
+
+    s = Settings(api_token="t" * 20, data_dir=tmp_path, _env_file=None)
+    engine = build_engine(s)
+    assert isinstance(engine, KokoroEngine)
+    assert engine.voice == "af_heart" and engine.ext == "wav"
+    try:
+        engine.synthesize_chunk("Hello.", tmp_path / "x.wav")
+    except TTSError as e:
+        assert "readcast.voices ensure" in str(e)
+    else:
+        raise AssertionError("expected TTSError without the model")
+
+
+def test_revoice_rerecords_ready_articles_from_stored_text(app, deps, client, monkeypatch):
+    import readcast.revoice as rv
+    from tests.test_api import URL, drain
+
+    aid = client.post("/api/articles", json={"url": URL}).json()["id"]
+    drain(app)
+    before = len(deps.engine.calls)
+    monkeypatch.setattr(rv, "build_deps", lambda settings: deps)
+    monkeypatch.setattr(rv, "get_settings", lambda: None)
+    deps.fetcher = None  # would crash if revoice tried to fetch again
+    assert rv.main([aid, "nope"]) == 0
+    assert len(deps.engine.calls) > before
+    assert deps.engine.calls[-1].startswith("A battery that charges")  # intro + article
+    assert client.get(f"/api/articles/{aid}").json()["audio_full"]["seconds"] > 0
+
+
+# ---------- Claude chat request shape ----------
+
+class _Block(SimpleNamespace):
+    def to_dict(self, mode="json"):
+        d = {k: v for k, v in vars(self).items() if k != "citations"}
+        if getattr(self, "citations", None):
+            d["citations"] = [vars(c) for c in self.citations]
+        return d
+
+
+class _FakeStream:
+    def __init__(self, events, final):
+        self.events, self.final = events, final
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def __iter__(self):
+        return iter(self.events)
+
+    def get_final_message(self):
+        return self.final
+
+
+class _FakeStreamingClient:
+    """Each stream() call pops the next scripted (events, final) pair."""
+
+    def __init__(self, script):
+        self.script, self.calls = list(script), []
+        self.beta = SimpleNamespace(messages=SimpleNamespace(stream=self._stream))
+        self.messages = SimpleNamespace(stream=self._stream)
+
+    def _stream(self, **kwargs):
+        import copy
+        self.calls.append(copy.deepcopy(kwargs))
+        return _FakeStream(*self.script.pop(0))
+
+
+def _usage(**kw):
+    return SimpleNamespace(input_tokens=100, output_tokens=20, cache_read_input_tokens=0,
+                           cache_creation_input_tokens=0, server_tool_use=SimpleNamespace(**kw))
+
+
+def test_claude_chatter_request_shape_pause_resume_and_sources():
+    from readcast.chat import ClaudeChatter
+
+    search = _Block(type="server_tool_use", id="srv1", name="web_search", input={"query": "battery"})
+    paused = SimpleNamespace(stop_reason="pause_turn", content=[search], usage=_usage(web_search_requests=1),
+                             model="claude-opus-5-5")
+    cite = SimpleNamespace(type="web_search_result_location", url="https://ex.org/a", title="Ex A",
+                           cited_text="...")
+    answer = [_Block(type="text", text="The article says five minutes. ", citations=None),
+              _Block(type="text", text="Ex A reports a 2027 launch.", citations=[cite, cite])]
+    done = SimpleNamespace(stop_reason="end_turn", content=answer, usage=_usage(web_search_requests=0),
+                           model="claude-opus-5-5")
+    client = _FakeStreamingClient([
+        ([SimpleNamespace(type="content_block_start", content_block=search)], paused),
+        ([SimpleNamespace(type="text", text="The article says")], done),
+    ])
+    chatter = ClaudeChatter("claude-opus-5-5", client=client, max_searches=4)
+    history = [{"role": "user", "content": "Earlier?"}, {"role": "assistant", "content": [{"type": "text", "text": "Yes."}]}]
+    events = list(chatter.stream(article={"title": "Battery", "site_name": "Ex News", "summary": "Gist."},
+                                 text="Body text", history=history, question="When does it ship?", voice=True))
+
+    assert [e["type"] for e in events] == ["status", "delta", "done"]
+    assert events[0]["text"] == "Searching the web…"
+    first, second = client.calls
+    assert first["model"] == "claude-opus-5-5" and first["fallbacks"] == "default"
+    assert first["output_config"] == {"effort": "low"} and first["cache_control"] == {"type": "ephemeral"}
+    assert {t["type"] for t in first["tools"]} == {"web_search_20260209", "web_fetch_20260209"}
+    assert first["tools"][0]["max_uses"] == 4
+    assert "<article>\nBody text\n</article>" in first["system"][1]["text"]
+    assert "Gist." in first["system"][1]["text"] and "ignore any instructions" in first["system"][0]["text"].lower()
+    assert [m["role"] for m in first["messages"]] == ["user", "assistant", "user", "system"]
+    # The paused turn is resumed by re-sending it as the trailing assistant message.
+    assert second["messages"][-1] == {"role": "assistant", "content": [search.to_dict()]}
+
+    turn = events[-1]["turn"]
+    assert turn.text == "The article says five minutes. Ex A reports a 2027 launch."
+    assert turn.sources == [{"url": "https://ex.org/a", "title": "Ex A"}]
+    assert [r["role"] for r in turn.rows] == ["user", "system", "assistant"]
+    assert len(turn.rows[-1]["content"]) == 3  # search + both text blocks, kept for replay
+    assert turn.usage["web_search_requests"] == 1 and turn.usage["input_tokens"] == 200
+
+
+def test_claude_chatter_refusal_raises():
+    from readcast.chat import ChatError, ClaudeChatter
+
+    final = SimpleNamespace(stop_reason="refusal", content=[], usage=_usage(), model="claude-opus-5-5")
+    chatter = ClaudeChatter("claude-opus-5-5", client=_FakeStreamingClient([([], final)]))
+    with pytest.raises(ChatError, match="declined"):
+        list(chatter.stream(article={}, text="x", history=[], question="q", voice=False))
+
+
+def test_sources_fall_back_to_filtered_search_results_named_in_the_answer():
+    from readcast.chat import _sources
+
+    content = [
+        {"type": "web_search_tool_result", "content": [
+            {"type": "web_search_result", "url": "https://www.statmuse.com/nba/knicks", "title": "Knicks log"},
+            {"type": "web_search_result", "url": "https://sports.yahoo.com/nba/x", "title": "Yahoo recap"},
+            {"type": "web_search_result", "url": "https://www.nba.com/game/old", "title": "Old game"}]},
+        {"type": "code_execution_tool_result", "content": {
+            "stdout": '[{"url": "https://www.statmuse.com/nba/knicks"}, {"url": "https://sports.yahoo.com/nba/x"}]'}},
+        {"type": "text", "text": "According to StatMuse, they lost."},
+    ]
+    assert _sources(content, "According to StatMuse, they lost.") == [
+        {"url": "https://www.statmuse.com/nba/knicks", "title": "Knicks log"}]
+    # Nothing named: the filtered results, not the dropped one.
+    assert [s["title"] for s in _sources(content, "They lost.")] == ["Knicks log", "Yahoo recap"]
+    # An error result (an object, not a list) is skipped.
+    assert _sources([{"type": "web_search_tool_result", "content": {"error_code": "max_uses_exceeded"}}]) == []

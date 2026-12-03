@@ -1,5 +1,5 @@
 #!/bin/sh
 set -e
-# First start: fetch the Piper voice into the data volume (about 60 MB, once).
+# First start: fetch the speech model into the data volume (Kokoro ~350 MB, once).
 python -m readcast.voices ensure
 exec "$@"
