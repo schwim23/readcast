@@ -35,20 +35,26 @@ Web browser ────────┘                                         
 - Article view with Summary and full Article tabs.
 - Natural speech from Kokoro, an open model that runs on your server (free, private; Piper and
   Microsoft Edge voices are optional). Summary and full-article audio.
-- Player with 0.8x to 2x speed, skip, lock-screen and media-key controls, and resume from where you
-  left off; progress syncs between the phone and browsers.
+- Player with 0.8x to 2x speed, skip back 15 s / forward 30 s, and lock-screen and media-key
+  controls. The full article resumes where you left off, and that position syncs between the phone
+  and browsers.
 - Offline downloads of audio and text on the iPhone.
 
 **Discuss**
 - Ask questions about an article and get answers that start from the article; Claude searches the
   web for what it doesn't cover and lists its sources.
 - By text, or by voice: ask one question out loud, or start a hands-free conversation that answers
-  aloud in the same voice and listens again. Conversations are saved per article and shared between
-  devices.
+  aloud in the same voice and listens again. In a browser, voice needs one with speech recognition
+  (Chrome, Edge or Safari; not Firefox). Conversations are saved on the server per article, so
+  they're shared between devices.
 
 **Web client**
-- Everything above in any browser on your tailnet at `https://your-server.<tailnet>.ts.net/`
-  (sign in once with the API token).
+- Everything above except offline downloads, in any browser on your tailnet at
+  `https://your-server.<tailnet>.ts.net/`. Sign in with the API token; the sign-in lasts 90 days.
+
+**Status:** the server and web client are tested (unit tests plus browser tests against a live
+server). The iPhone code for the v1.2 features (Discuss, saving text, Safari page capture) is written
+but hasn't been built in Xcode yet.
 
 Email intake, PDFs and a podcast feed are planned; see [docs/PLAN.md](docs/PLAN.md) for the
 architecture, model and voice choices, and the backlog.
@@ -56,7 +62,8 @@ architecture, model and voice choices, and the backlog.
 ## Where the backend runs
 
 Any always-on machine that can run Docker: a Linux box, a Mac mini, a NAS or a small cloud VM.
-It needs a few GB of disk (about 6–7 MB of audio per article) and an internet connection.
+It needs about 2 GB for the Docker image and voice model, plus room for audio: about 0.5 MB per minute of
+speech (64 kbps AAC), so a few MB for a typical article. It also needs an internet connection.
 Your phone reaches it over HTTPS; [Tailscale](https://tailscale.com) is the recommended way,
 so nothing is exposed to the internet.
 
@@ -77,7 +84,7 @@ The typical split: the backend runs on an always-on machine (a home Linux box, s
 build the iOS app in Xcode on your Mac. The two only meet through your phone, over Tailscale.
 
 1. **Server:** follow [docs/SETUP-SERVER.md](docs/SETUP-SERVER.md)
-   (`.env`, `docker compose up -d --build`, `tailscale serve --bg 8080`).
+   (`.env`, `docker compose up -d --build`, `sudo tailscale serve --bg 8080`).
 2. **Browser:** open `https://your-server.<tailnet>.ts.net/` and paste the token.
 3. **iPhone:** follow [docs/SETUP-XCODE.md](docs/SETUP-XCODE.md)
    (`xcodegen`, set your Team ID, run on device), then enter your
@@ -104,9 +111,9 @@ stored in the iOS Keychain.
 cd backend
 python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements-dev.txt   # needs ffmpeg on PATH for the audio tests
-python -m pytest -q                   # 56 tests; no network or API key needed
+python -m pytest -q                   # 58 tests; no network or API key needed
 ```
 
-After changing the voice settings, re-render existing audio with
+After changing the voice settings, re-render existing audio from `backend/` with
 `docker compose exec readcast python -m readcast.revoice --all`
 (see [docs/SETUP-SERVER.md](docs/SETUP-SERVER.md)).

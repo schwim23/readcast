@@ -223,7 +223,7 @@ blog pages.
 
 ## Testing
 
-`backend/tests/` (pytest, 56 tests) runs the whole pipeline with a fake TTS engine that writes real
+`backend/tests/` (pytest, 58 tests) runs the whole pipeline with a fake TTS engine that writes real
 WAV files, so ffmpeg encoding, durations and HTTP Range streaming are exercised for real. It covers
 auth, de-duplication, failure and retry, summary failure, redirects into private addresses, PDF and
 size limits, extraction, chunking, the Claude request shape (with a fake client), and the web
