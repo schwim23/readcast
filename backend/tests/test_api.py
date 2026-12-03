@@ -123,6 +123,56 @@ def test_delete_removes_row_and_files(client, app, settings):
     assert not folder.exists()
 
 
+class DeletingSummarizer(FakeSummarizer):
+    """Deletes the article from the API while the worker is summarizing it."""
+
+    def __init__(self, client):
+        super().__init__()
+        self.client = client
+        self.article_id = None
+
+    def summarize(self, *, title, site, text):
+        assert self.client.delete(f"/api/articles/{self.article_id}").status_code == 204
+        return super().summarize(title=title, site=site, text=text)
+
+
+def test_delete_while_processing_leaves_no_files(client, app, deps, settings):
+    summarizer = DeletingSummarizer(client)
+    deps.summarizer = summarizer
+    art = client.post("/api/articles", json={"url": URL}).json()
+    summarizer.article_id = art["id"]
+    drain(app)
+    assert client.get(f"/api/articles/{art['id']}").status_code == 404
+    assert not (settings.articles_dir / art["id"]).exists()
+    assert deps.engine.calls == []  # stopped before rendering any audio
+
+
+class DeletingEngine:
+    """Deletes the article during the last render, after every check has passed."""
+
+    name = "fake"
+    ext = "wav"
+
+    def __init__(self, inner, client):
+        self.inner, self.client, self.article_id, self.renders = inner, client, None, 0
+
+    def synthesize_chunk(self, text, out_path):
+        self.renders += 1
+        if self.renders == 1:
+            self.client.delete(f"/api/articles/{self.article_id}")
+        self.inner.synthesize_chunk(text, out_path)
+
+
+def test_delete_during_render_leaves_no_files(client, app, deps, settings):
+    engine = DeletingEngine(deps.engine, client)
+    deps.engine = engine
+    art = client.post("/api/articles", json={"url": URL}).json()
+    engine.article_id = art["id"]
+    drain(app)
+    assert engine.renders > 0
+    assert not (settings.articles_dir / art["id"]).exists()
+
+
 def test_rejects_non_http_links(client):
     assert client.post("/api/articles", json={"url": "ftp://example.com/x"}).status_code == 422
     assert client.post("/api/articles", json={"url": "not a url"}).status_code == 422

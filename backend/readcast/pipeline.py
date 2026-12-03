@@ -100,8 +100,21 @@ def speak(row: dict, text: str, summary: str | None, deps: Deps) -> float:
     return secs
 
 
+class ArticleDeleted(Exception):
+    """The article was deleted while it was being processed."""
+
+
+def _still_there(db, article_id: str) -> None:
+    if db.get(article_id) is None:
+        raise ArticleDeleted(article_id)
+
+
 def process(row: dict, deps: Deps) -> None:
-    """Run every stage for one article. Never raises; failures land in the row."""
+    """Run every stage for one article. Never raises; failures land in the row.
+
+    The article can be deleted mid-way (DELETE removes its row and folder while this runs).
+    Stages check for that and stop early, and whatever was written after the delete is
+    removed at the end, so no orphaned audio is left on disk."""
     article_id = row["id"]
     db = deps.db
     folder = article_dir(deps.articles_dir, article_id)
@@ -138,6 +151,7 @@ def process(row: dict, deps: Deps) -> None:
             published_at=art.published_at,
             word_count=len(text.split()),
         )
+        _still_there(db, article_id)
         row = db.get(article_id) or row
 
         # 2. Summarize. A failed summary doesn't stop the article.
@@ -151,13 +165,20 @@ def process(row: dict, deps: Deps) -> None:
         db.update(article_id, summary=summary, summary_error=summary_error)
 
         # 3. Speak.
+        _still_there(db, article_id)
         db.update(article_id, status="speaking")
         secs = speak(row, text, summary, deps)
         db.update(article_id, status="ready", error=None)
         log.info("article %s ready (%.0fs of audio)", article_id, secs)
+    except ArticleDeleted:
+        log.info("article %s was deleted while processing; stopped", article_id)
     except (ex.ExtractionError, TTSError) as e:
         db.update(article_id, status="failed", error=str(e))
         log.warning("article %s failed: %s", article_id, e)
     except Exception as e:  # noqa: BLE001 - keep the worker alive
         log.exception("article %s crashed", article_id)
         db.update(article_id, status="failed", error=f"Unexpected error: {e.__class__.__name__}")
+    finally:
+        # Deleted at any point, including during the last render: clear what this run wrote.
+        if db.get(article_id) is None:
+            remove_files(deps.articles_dir, article_id)
