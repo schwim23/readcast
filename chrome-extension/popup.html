@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Save to Readcast</title>
+  <link rel="stylesheet" href="ui.css">
+  <script src="popup.js" type="module"></script>
+</head>
+<body>
+  <main class="popup">
+    <div class="brand"><img src="icons/icon-32.png" alt="" width="20" height="20"><h1>Readcast</h1></div>
+    <div id="page-title" class="page-title"></div>
+    <div id="status" class="status" role="status" aria-live="polite">Saving…</div>
+    <div id="detail" class="muted" hidden></div>
+    <div class="actions">
+      <a id="open" class="button primary" target="_blank" rel="noopener" hidden>Open in Readcast</a>
+      <button id="retry" type="button" hidden>Try again</button>
+      <button id="setup" class="primary" type="button" hidden>Open options</button>
+    </div>
+    <div class="foot">
+      <a id="library" href="#" target="_blank" rel="noopener" hidden>Your library</a>
+      <a id="options" href="#">Options</a>
+    </div>
+  </main>
+</body>
+</html>

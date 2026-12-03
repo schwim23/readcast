@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Readcast options</title>
+  <link rel="stylesheet" href="ui.css">
+  <script src="options.js" type="module"></script>
+</head>
+<body>
+  <main class="options">
+    <div class="brand"><img src="icons/icon-48.png" alt="" width="32" height="32"><h1>Readcast for Chrome</h1></div>
+    <p class="muted">Connect to your Readcast server. This computer needs to be on your tailnet to reach it.</p>
+
+    <form id="form" novalidate>
+      <label>Server address
+        <input id="server" type="url" placeholder="https://your-server.your-tailnet.ts.net" autocomplete="off" spellcheck="false" required>
+        <span class="hint muted">The same address you open the Readcast web app at.</span>
+      </label>
+      <label>API token
+        <input id="token" type="password" autocomplete="off" spellcheck="false" required>
+        <span class="hint muted"><code>READCAST_API_TOKEN</code> from the server's <code>backend/.env</code>. Stored on this computer only, not synced.</span>
+      </label>
+      <label class="check">
+        <input id="send-page" type="checkbox">
+        <span>Send the page as you see it
+          <span class="hint muted"><br>Recommended. Articles on sites you're signed in to save in full instead of as a paywall teaser. Off: send only the link, and the server fetches it signed out.</span>
+        </span>
+      </label>
+      <div class="row">
+        <button class="primary" type="submit">Save and test</button>
+        <span id="result" role="status" aria-live="polite"></span>
+      </div>
+    </form>
+
+    <section>
+      <h1>Ways to save</h1>
+      <ul>
+        <li>Click the Readcast button in the toolbar, or press <kbd id="shortcut">Alt+Shift+S</kbd>, to save the page you're on.</li>
+        <li>Right-click a page, a link or selected text and choose <strong>Save … to Readcast</strong>.</li>
+      </ul>
+      <p class="muted">Change the shortcut at <a id="shortcuts" href="#">chrome://extensions/shortcuts</a>. Pin the button from the puzzle-piece menu so it stays in the toolbar.</p>
+    </section>
+  </main>
+</body>
+</html>

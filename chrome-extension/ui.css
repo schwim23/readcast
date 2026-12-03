@@ -1,0 +1,88 @@
+:root {
+  --bg: #ffffff;
+  --fg: #1c1e24;
+  --muted: #5d6270;
+  --line: #dcdfe6;
+  --field: #f7f7f9;
+  --accent: #2b5797;
+  --accent-text: #ffffff;
+  --ok: #1a7f37;
+  --bad: #cf222e;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #17191f;
+    --fg: #e8e9ee;
+    --muted: #a0a5b3;
+    --line: #2e323c;
+    --field: #1f222a;
+    --accent: #5b8fd6;
+    --accent-text: #0d1220;
+    --ok: #4ac26b;
+    --bad: #ff7b72;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+/* On body, not :root: Chrome's own stylesheet for extension pages sets body to 75%. */
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+a { color: var(--accent); }
+h1 { font-size: 16px; margin: 0; }
+.brand { display: flex; align-items: center; gap: 8px; }
+.muted { color: var(--muted); }
+.ok { color: var(--ok); }
+.bad { color: var(--bad); }
+button, .button {
+  font: inherit;
+  border: 1px solid var(--line);
+  background: var(--field);
+  color: var(--fg);
+  border-radius: 8px;
+  padding: 7px 12px;
+  cursor: pointer;
+  text-decoration: none;
+  display: inline-block;
+}
+button.primary, .button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+button:disabled { opacity: 0.6; cursor: default; }
+input[type="text"], input[type="password"], input[type="url"] {
+  font: inherit;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--field);
+  color: var(--fg);
+}
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* popup */
+.popup { width: 320px; padding: 14px 16px 16px; display: grid; gap: 10px; }
+.popup .page-title {
+  font-weight: 600;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.popup .status { font-weight: 600; }
+.popup .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.popup .foot { display: flex; justify-content: space-between; font-size: 12px; }
+
+/* options */
+.options { max-width: 560px; margin: 40px auto; padding: 0 16px; display: grid; gap: 18px; }
+.options form { display: grid; gap: 14px; }
+.options label { display: grid; gap: 4px; font-weight: 600; }
+.options .hint { font-weight: 400; font-size: 13px; }
+.options .check { display: flex; gap: 8px; align-items: flex-start; font-weight: 400; }
+.options .check input { margin-top: 3px; }
+.options .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.options section { border-top: 1px solid var(--line); padding-top: 14px; }
+.options ul { padding-left: 20px; margin: 6px 0; }
+kbd { border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; font: 12px ui-monospace, monospace; }

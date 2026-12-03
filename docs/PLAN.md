@@ -257,6 +257,25 @@ Capturing in Safari uses the session you already have on the phone, stores no cr
 works on any site you can read there. Remaining gap: articles shared from other apps' in-app
 browsers (they don't run the preprocessing script) still go by link.
 
+## Chrome extension (`chrome-extension/`, built in v1.3)
+
+Saving at a desk, where most reading happens. A Manifest V3 extension, loaded unpacked (no build
+step, not on the Web Store):
+
+- **Toolbar button / Alt+Shift+S:** the popup saves the current tab at once and links to it in the
+  web client. The save runs in the service worker, so it finishes if the popup closes.
+- **Right-click:** *Save page*, *Save link* (link only; the server fetches it) and *Save selected
+  text* (sent as `{text, url, title}`).
+- **Page capture:** like the Safari share extension, it sends `{url, title, html}` from the page as
+  rendered, signed in, so subscriber articles save in full. Pages extensions can't read fall back to
+  the link. An option turns capture off.
+- **Permissions:** `activeTab` + `scripting` (pages are read only on a click), and an optional host
+  permission for the server's address only, requested from the options page. The token is in
+  `chrome.storage.local` (not synced) and sent as a bearer token; no server changes were needed.
+- **Tested** in Chromium with Playwright against the live server: settings validation, bad token,
+  a captured page whose script-rendered paragraph reached the server, re-save, selection, a
+  `chrome://` page, unreachable server, not set up.
+
 ## v2: more ways in
 
 1. **Email intake.** Forward newsletters to a dedicated address. Options, simplest first:

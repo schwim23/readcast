@@ -15,7 +15,7 @@ questions about the article by typing or by voice.
 ```
 iPhone share sheet ─┐                                             your server (Docker)
 Readcast iPhone app ├─(HTTPS + token or session, via Tailscale)──► ├─ capture or fetch + extract (trafilatura)
-Web browser ────────┘                                             ├─ summarize (Claude)
+Web browser, Chrome ┘                                             ├─ summarize (Claude)
                                                                   ├─ speak (Kokoro TTS → .m4a)
                                                                   ├─ Discuss: chat with Claude + web search
                                                                   └─ store + serve (SQLite + files, web client)
@@ -28,6 +28,9 @@ Web browser ────────┘                                         
   subscribe to save in full instead of as a paywall teaser. From other apps it takes the link, or
   text with no link as a note. Shares wait in an outbox when the server is unreachable.
 - Paste a link or text in the app or the web client.
+- Chrome extension for your desktop browser: a toolbar button (or Alt+Shift+S) saves the page as
+  you see it, and right-click saves a link or selected text. See
+  [chrome-extension/README.md](chrome-extension/README.md).
 
 **Reading and listening**
 - Library with Unread / All / Offline filters (web: Unread / All / In progress); mark read, retry,
@@ -52,8 +55,8 @@ Web browser ────────┘                                         
 - Everything above except offline downloads, in any browser on your tailnet at
   `https://your-server.<tailnet>.ts.net/`. Sign in with the API token; the sign-in lasts 90 days.
 
-**Status:** the server and web client are tested (unit tests plus browser tests against a live
-server). The iPhone code for the v1.2 features (Discuss, saving text, Safari page capture) is written
+**Status:** the server, web client and Chrome extension are tested (unit tests plus browser tests
+against a live server). The iPhone code for the v1.2 features (Discuss, saving text, Safari page capture) is written
 but hasn't been built in Xcode yet.
 
 Email intake, PDFs and a podcast feed are planned; see [docs/PLAN.md](docs/PLAN.md) for the
@@ -73,6 +76,7 @@ so nothing is exposed to the internet.
 |---|---|
 | `backend/` | Python FastAPI service, worker pipeline, web client (`readcast/static/web/`), Dockerfile, compose file, tests |
 | `ios/` | SwiftUI app and share extension (XcodeGen `project.yml`) |
+| `chrome-extension/` | Chrome extension for saving from a desktop browser (load unpacked; no build step) |
 | `docs/PLAN.md` | Architecture, data flow, API, storage, model choices, v2 roadmap, backlog |
 | `docs/SETUP-SERVER.md` | Running the backend on your own machine, reached via Tailscale; changing the voice; chat settings |
 | `docs/SETUP-XCODE.md` | Building and installing the app on your iPhone; testing sharing, page capture and Discuss |
@@ -86,7 +90,9 @@ build the iOS app in Xcode on your Mac. The two only meet through your phone, ov
 1. **Server:** follow [docs/SETUP-SERVER.md](docs/SETUP-SERVER.md)
    (`.env`, `docker compose up -d --build`, `sudo tailscale serve --bg 8080`).
 2. **Browser:** open `https://your-server.<tailnet>.ts.net/` and paste the token.
-3. **iPhone:** follow [docs/SETUP-XCODE.md](docs/SETUP-XCODE.md)
+3. **Chrome (optional):** load `chrome-extension/` unpacked at `chrome://extensions`, then enter
+   the same URL and token; see [chrome-extension/README.md](chrome-extension/README.md).
+4. **iPhone:** follow [docs/SETUP-XCODE.md](docs/SETUP-XCODE.md)
    (`xcodegen`, set your Team ID, run on device), then enter your
    `https://your-server.<tailnet>.ts.net` URL and token in Settings.
 
@@ -94,7 +100,7 @@ build the iOS app in Xcode on your Mac. The two only meet through your phone, ov
 
 | Name | Where it goes | How to get it |
 |---|---|---|
-| `READCAST_API_TOKEN` | `backend/.env`, the app's Settings, and the web sign-in | `openssl rand -hex 32` |
+| `READCAST_API_TOKEN` | `backend/.env`, the app's Settings, the web sign-in, and the Chrome extension's options | `openssl rand -hex 32` |
 | `ANTHROPIC_API_KEY` | `backend/.env` | console.anthropic.com. Used for summaries and Discuss (optional: `READCAST_SUMMARIZER=none` and `READCAST_CHAT=none` turn them off) |
 | Apple Team ID | `ios/Signing.xcconfig` | Xcode > Settings > Accounts |
 

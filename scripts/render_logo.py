@@ -1,4 +1,4 @@
-"""Render the Readcast logo SVGs into the PNG/ICO files the app, web and README use.
+"""Render the Readcast logo SVGs into the PNG/ICO files the app, web, extension and README use.
 
 Usage (from the repo root):
     pip install cairosvg pillow
@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 LOGO = ROOT / "assets" / "logo"
 APPICON = ROOT / "ios" / "Readcast" / "Assets.xcassets" / "AppIcon.appiconset"
 STATIC = ROOT / "backend" / "readcast" / "static"
+EXTENSION = ROOT / "chrome-extension" / "icons"
 
 
 def png(svg: Path, size: int) -> bytes:
@@ -46,6 +47,12 @@ def main() -> None:
     save(png(logo, 180), STATIC / "apple-touch-icon.png")
     save(png(fav, 32), STATIC / "favicon-32.png")
     (STATIC / "favicon.svg").write_bytes(fav.read_bytes())
+
+    # Chrome extension: the small sizes use the simplified favicon, like the browser tab.
+    for size in (16, 32):
+        save(png(fav, size), EXTENSION / f"icon-{size}.png")
+    for size in (48, 128):
+        save(png(icon, size), EXTENSION / f"icon-{size}.png")
 
     frames = [Image.open(io.BytesIO(png(fav, s))).convert("RGBA") for s in (16, 32, 48)]
     frames[-1].save(STATIC / "favicon.ico", sizes=[(16, 16), (32, 32), (48, 48)])
