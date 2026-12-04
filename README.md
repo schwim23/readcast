@@ -21,6 +21,22 @@ Web browser, Chrome ┘                                             ├─ summa
                                                                   └─ store + serve (SQLite + files, web client)
 ```
 
+## Screenshots
+
+The web client, with a few demo articles.
+
+**Listen to an article or its summary**
+
+<img src="docs/screenshots/article.png" width="720" alt="An article about how the Moon formed, with its summary on screen and the full-article audio playing">
+
+**Discuss it with Claude**
+
+<img src="docs/screenshots/discuss.png" width="560" alt="A question about the article in the Discuss tab, with Claude's answer below it">
+
+**Your library**
+
+<img src="docs/screenshots/library.png" width="720" alt="The library, listing four unread articles with their listening times">
+
 ## Features
 
 **Saving**
@@ -56,8 +72,8 @@ Web browser, Chrome ┘                                             ├─ summa
   `https://your-server.<tailnet>.ts.net/`. Sign in with the API token; the sign-in lasts 90 days.
 
 **Status:** the server, web client and Chrome extension are tested (unit tests plus browser tests
-against a live server). The iPhone code for the v1.2 features (Discuss, saving text, Safari page capture) is written
-but hasn't been built in Xcode yet.
+against a live server). The iPhone app, including the v1.2 code, builds in Xcode and runs on an
+iPhone; it has no automated tests.
 
 Email intake, PDFs and a podcast feed are planned; see [docs/PLAN.md](docs/PLAN.md) for the
 architecture, model and voice choices, and the backlog.
