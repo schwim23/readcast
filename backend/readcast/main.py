@@ -24,6 +24,7 @@ from . import __version__
 from .config import Settings, get_settings
 from .db import Database
 from .extract import fetch
+from .mikecast import build_scheduler as build_mikecast_scheduler
 from .chat import ChatError, build_chatter, dumps
 from .models import (ArticleList, ArticleOut, ArticlePatch, ChatMessageOut, ChatRequest, ConversationDetail,
                      ConversationOut, SaveRequest, SpeakRequest, WebSignIn)
@@ -116,18 +117,24 @@ def create_app(settings: Settings | None = None, deps: Deps | None = None) -> Fa
     settings = settings or get_settings()
     deps = deps or build_deps(settings)
     worker = Worker(deps, poll_seconds=settings.worker_poll_seconds)
+    mikecast = build_mikecast_scheduler(settings, deps, notify=worker.notify) if settings.mikecast_enabled else None
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         if settings.worker_enabled:
             worker.start()
+        if mikecast:
+            mikecast.start()
         yield
+        if mikecast:
+            mikecast.stop()
         if settings.worker_enabled:
             worker.stop()
 
     app = FastAPI(title="Readcast", version=__version__, lifespan=lifespan)
     app.state.deps = deps
     app.state.worker = worker
+    app.state.mikecast = mikecast
 
     session_value = web_session_value(settings.api_token)
 

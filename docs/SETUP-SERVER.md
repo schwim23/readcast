@@ -98,6 +98,25 @@ docker compose exec readcast python -m readcast.revoice --all     # or: ... revo
 Upgrading from a version that used Piper: an `.env` copied from the old example says
 `READCAST_TTS_ENGINE=piper`; change it to `kokoro` to get the natural voice.
 
+### Daily MikeCast briefing
+
+Readcast can save each morning's [MikeCast](https://mikecast.io) briefing as an article, so it
+gets a summary, audio and Discuss like anything else you save. Turn it on in `.env` and restart:
+
+```bash
+echo READCAST_MIKECAST_ENABLED=true >> .env && docker compose up -d
+```
+
+From 7:30 AM New York time it saves that day's issue, trying again every 15 minutes until it's out
+(the window closes at 11:30). Each day is saved once. To save an issue by hand, or a past one:
+
+```bash
+docker compose exec readcast python -m readcast.mikecast                     # today
+docker compose exec readcast python -m readcast.mikecast --date 2026-12-08   # a given day
+```
+
+The running server picks it up within a few seconds.
+
 ## Settings worth knowing (`.env`)
 
 | Variable | Default | Notes |
@@ -119,6 +138,11 @@ Upgrading from a version that used Piper: an `.env` copied from the old example 
 | `READCAST_ALLOW_PRIVATE_URLS` | `false` | `true` lets it fetch pages on your LAN |
 | `READCAST_WEB_SESSION_DAYS` | `90` | How long a browser stays signed in to the web client |
 | `READCAST_WEB_COOKIE_SECURE` | `true` | Keep on; browsers still accept it on `http://localhost` |
+| `READCAST_MIKECAST_ENABLED` | `false` | `true` saves each day's MikeCast briefing as an article |
+| `READCAST_MIKECAST_TIME` | `07:30` | When to start looking for the day's issue |
+| `READCAST_MIKECAST_TZ` | `America/New_York` | Time zone for that time |
+| `READCAST_MIKECAST_RETRY_MINUTES` | `15` | How often to try again while the issue isn't out |
+| `READCAST_MIKECAST_WINDOW_HOURS` | `4` | How long after the start time to keep trying |
 
 ## Running without Docker (development)
 

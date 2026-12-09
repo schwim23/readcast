@@ -44,6 +44,9 @@ The web client, with a few demo articles.
   subscribe to save in full instead of as a paywall teaser. From other apps it takes the link, or
   text with no link as a note. Shares wait in an outbox when the server is unreachable.
 - Paste a link or text in the app or the web client.
+- Daily newsletter: optionally saves each morning's [MikeCast](https://mikecast.io) briefing at
+  7:30 AM New York time, with its summary, audio and Discuss like any other article. See
+  [docs/SETUP-SERVER.md](docs/SETUP-SERVER.md#daily-mikecast-briefing).
 - Chrome extension for your desktop browser: a toolbar button (or Alt+Shift+S) saves the page as
   you see it, and right-click saves a link or selected text. See
   [chrome-extension/README.md](chrome-extension/README.md).
@@ -133,7 +136,7 @@ stored in the iOS Keychain.
 cd backend
 python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements-dev.txt   # needs ffmpeg on PATH for the audio tests
-python -m pytest -q                   # 58 tests; no network or API key needed
+python -m pytest -q                   # 66 tests; no network or API key needed
 ```
 
 After changing the voice settings, re-render existing audio from `backend/` with

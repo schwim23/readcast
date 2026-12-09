@@ -146,9 +146,9 @@ def process(row: dict, deps: Deps) -> None:
         db.update(
             article_id,
             title=row.get("title") or art.title or row.get("url") or "Untitled",
-            author=art.author,
-            site_name=art.site_name,
-            published_at=art.published_at,
+            author=art.author or row.get("author"),
+            site_name=art.site_name or row.get("site_name"),
+            published_at=art.published_at or row.get("published_at"),
             word_count=len(text.split()),
         )
         _still_there(db, article_id)

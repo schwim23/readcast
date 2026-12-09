@@ -6,6 +6,7 @@ its own; it is never read or logged here.
 
 from __future__ import annotations
 
+from datetime import time
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -61,6 +62,15 @@ class Settings(BaseSettings):
     # Keep secure on; browsers still accept it on http://localhost for development.
     web_session_days: int = Field(default=90, ge=1, le=400)
     web_cookie_secure: bool = True
+
+    # MikeCast: save each day's MikeCast briefing (mikecast.io) as an article, from
+    # mikecast_time in mikecast_tz, retrying until it is published or the window closes.
+    mikecast_enabled: bool = False
+    mikecast_time: time = time(7, 30)
+    mikecast_tz: str = "America/New_York"
+    mikecast_window_hours: float = Field(default=4.0, gt=0, le=20)
+    mikecast_retry_minutes: float = Field(default=15.0, ge=1)
+    mikecast_base_url: str = "https://mikecast.io"
 
     # Background worker.
     worker_enabled: bool = True
