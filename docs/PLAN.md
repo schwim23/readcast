@@ -146,7 +146,7 @@ session cookie (plus `X-Readcast-Web: 1` on anything that isn't a GET).
 
 | Method and path | Purpose |
 |---|---|
-| `GET /health` | No auth. Version, TTS engine, summarizer |
+| `GET /health` | No auth. Version, git commit, TTS engine, summarizer |
 | `POST /api/articles` | Save `{url, title?}`, `{url, html, title?}` (page captured by the phone) or `{text, title?, url?}`. 201 new, 200 already saved |
 | `GET /api/articles?limit&offset&status&unread` | List, newest first: `{items, total}` |
 | `GET /api/articles/{id}` | One article (metadata, summary, audio info, read state, progress) |

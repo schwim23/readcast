@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from fastapi.testclient import TestClient
 
+from readcast.config import Settings
+from readcast.main import create_app
 from readcast.summarize import SummaryError
 from tests.conftest import TOKEN, FakeSummarizer
 
@@ -18,6 +20,15 @@ def test_health_needs_no_token(app):
         r = c.get("/health")
     assert r.status_code == 200
     assert r.json()["ok"] is True
+    assert r.json()["commit"] == "unknown"
+
+
+def test_health_reports_the_commit_it_was_built_from(settings, deps, monkeypatch):
+    monkeypatch.setenv("READCAST_COMMIT", "abc1234")
+    built = Settings(api_token=TOKEN, data_dir=settings.data_dir, worker_enabled=False,
+                     summarizer="none", _env_file=None)
+    with TestClient(create_app(built, deps)) as c:
+        assert c.get("/health").json()["commit"] == "abc1234"
 
 
 def test_api_rejects_missing_and_wrong_token(app):

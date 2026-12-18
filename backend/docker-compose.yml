@@ -1,6 +1,9 @@
 services:
   readcast:
-    build: .
+    build:
+      context: .
+      args:
+        READCAST_COMMIT: ${READCAST_COMMIT:-unknown}
     image: readcast:latest
     container_name: readcast
     restart: unless-stopped

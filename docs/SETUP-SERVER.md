@@ -25,7 +25,7 @@ chmod 600 .env
 ## 2. Start it
 
 ```bash
-docker compose up -d --build
+READCAST_COMMIT=$(git describe --always --dirty) docker compose up -d --build
 docker compose logs -f        # first start downloads the Kokoro voice model (~350 MB) once
 curl http://127.0.0.1:8080/health
 ```
@@ -83,8 +83,13 @@ curl -s -H "Authorization: Bearer $TOKEN" $BASE/api/articles | python3 -m json.t
 ## Updating
 
 ```bash
-cd ~/readcast && git pull && cd backend && docker compose up -d --build
+cd ~/readcast && git pull && cd backend
+READCAST_COMMIT=$(git describe --always --dirty) docker compose up -d --build
+curl http://127.0.0.1:8080/health     # "commit" should match: git describe --always
 ```
+
+`READCAST_COMMIT` records which commit the image was built from. If you leave it out, everything
+still works and `/health` says `"commit":"unknown"`.
 
 Database changes apply on start. The first start with search (v1.4) also indexes every article
 already saved, in the background; it takes seconds even for a large library.

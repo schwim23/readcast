@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     # Shared secret the iOS app sends as "Authorization: Bearer <token>".
     api_token: str = Field(min_length=16)
 
+    # Git commit the server was built from, set by the Docker build and shown by /health.
+    commit: str = "unknown"
+
     # Everything persistent lives under here (SQLite db, article folders, voices).
     data_dir: Path = Path("/data")
 

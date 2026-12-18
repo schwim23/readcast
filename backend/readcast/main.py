@@ -169,6 +169,7 @@ def create_app(settings: Settings | None = None, deps: Deps | None = None) -> Fa
         return {
             "ok": True,
             "version": __version__,
+            "commit": settings.commit,
             "tts_engine": deps.engine.name,
             "summarizer": deps.summarizer.name,
             "chat": deps.chatter.name if deps.chatter is not None else "none",

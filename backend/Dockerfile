@@ -18,6 +18,11 @@ RUN chmod +x /usr/local/bin/docker-entrypoint.sh \
     && mkdir -p /data && chown readcast:readcast /data
 USER readcast
 
+# Git commit this image was built from, reported by /health. Last, so a new commit
+# doesn't invalidate the layers above.
+ARG READCAST_COMMIT=unknown
+ENV READCAST_COMMIT=$READCAST_COMMIT
+
 VOLUME ["/data"]
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s \
