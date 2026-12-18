@@ -1,13 +1,14 @@
 import Foundation
 import Observation
 
-/// The Discuss tab for one article: its conversations, the open thread, and the answer
-/// being streamed. Questions go to the server, which asks Claude with the article as
-/// context (and web search for anything the article doesn't cover).
+/// Discuss for one article, or for the whole library: its conversations, the open thread,
+/// and the answer being streamed. Questions go to the server, which asks Claude with the
+/// article as context (or with tools to search and read the library), plus web search for
+/// anything that doesn't cover.
 @MainActor
 @Observable
 final class ChatStore {
-    let articleID: String
+    let scope: ChatScope
     private(set) var conversations: [Conversation] = []
     private(set) var conversationID: String?
     private(set) var messages: [ChatMessage] = []
@@ -21,14 +22,14 @@ final class ChatStore {
 
     @ObservationIgnored private var sendTask: Task<Void, Never>?
 
-    init(articleID: String) { self.articleID = articleID }
+    init(scope: ChatScope) { self.scope = scope }
 
     var api: APIClient? { APIClient.shared }
 
     func load() async {
         guard let api else { return }
         do {
-            conversations = try await api.conversations(articleID)
+            conversations = try await api.conversations(scope)
             if conversationID == nil, let latest = conversations.first {
                 await open(latest.id)
             }
@@ -90,14 +91,14 @@ final class ChatStore {
                 onAnswerText?(nil)
             }
             do {
-                for try await event in api.chat(articleID: articleID, message: text,
+                for try await event in api.chat(scope, message: text,
                                                 conversationID: conversationID, voice: voice) {
                     if Task.isCancelled { return }
                     switch event {
                     case let .conversation(id, title):
                         if conversationID == nil {
                             conversationID = id
-                            conversations.insert(Conversation(id: id, articleId: articleID, title: title,
+                            conversations.insert(Conversation(id: id, articleId: scope.articleID, title: title,
                                                               messageCount: 0, createdAt: "", updatedAt: ""), at: 0)
                         }
                     case let .status(s):

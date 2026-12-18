@@ -7,6 +7,8 @@ import Observation
 @Observable
 final class LibraryStore {
     private(set) var articles: [Article] = []
+    /// Older items opened from a search or a Discuss source (the list holds the newest 200).
+    private(set) var extras: [String: Article] = [:]
     private(set) var isLoading = false
     private(set) var isOffline = false
     var errorMessage: String?
@@ -104,7 +106,23 @@ final class LibraryStore {
         }
     }
 
-    func article(_ id: String) -> Article? { articles.first { $0.id == id } }
+    func article(_ id: String) -> Article? { articles.first { $0.id == id } ?? extras[id] }
+
+    /// Keeps an item that isn't in the newest 200 so it can be opened.
+    func remember(_ article: Article) {
+        if !articles.contains(where: { $0.id == article.id }) { extras[article.id] = article }
+    }
+
+    /// Fetches one item from the server (one opened from a source, older than the list).
+    func load(_ id: String) async -> Bool {
+        guard let api else { return false }
+        do {
+            remember(try await api.article(id))
+            return true
+        } catch {
+            return false
+        }
+    }
 
     private func upsert(_ article: Article) {
         if let i = articles.firstIndex(where: { $0.id == article.id }) {

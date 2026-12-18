@@ -305,7 +305,7 @@ def test_chat_streams_saves_and_continues_a_conversation(client, app, deps):
     cid = events[0][1]["id"]
     done = events[-1][1]["message"]
     assert done["role"] == "assistant" and done["text"].startswith("The article says")
-    assert done["sources"] == [{"url": "https://example.org/x", "title": "Example"}]
+    assert done["sources"] == [{"url": "https://example.org/x", "title": "Example", "article_id": None}]
     call = deps.chatter.calls[0]
     assert "Dr. Ana Ruiz" in call["text"] and call["article"]["id"] == aid and call["history"] == []
 

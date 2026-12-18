@@ -113,8 +113,16 @@ struct APIClient {
 
     // MARK: Discuss
 
-    func conversations(_ articleID: String) async throws -> [Conversation] {
-        try await decode([Conversation].self, request("/api/articles/\(articleID)/conversations"))
+    func conversations(_ scope: ChatScope) async throws -> [Conversation] {
+        try await decode([Conversation].self, request(scope.conversationsPath))
+    }
+
+    /// Full-text search over everything saved (titles, summaries and text), best match first.
+    func search(_ query: String, limit: Int = 30) async throws -> SearchResults {
+        try await decode(SearchResults.self, request("/api/search", query: [
+            URLQueryItem(name: "q", value: String(query.prefix(300))),
+            URLQueryItem(name: "limit", value: String(limit)),
+        ]))
     }
 
     func conversation(_ id: String) async throws -> ConversationDetail {
@@ -131,13 +139,14 @@ struct APIClient {
     }
 
     /// Asks a question and streams the answer as server-sent events.
-    func chat(articleID: String, message: String, conversationID: String?, voice: Bool) -> AsyncThrowingStream<ChatEvent, Error> {
+    func chat(_ scope: ChatScope, message: String, conversationID: String?, voice: Bool) -> AsyncThrowingStream<ChatEvent, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
                     var body: [String: Any] = ["message": message, "voice": voice]
                     if let conversationID { body["conversation_id"] = conversationID }
-                    var req = try request("/api/articles/\(articleID)/chat", method: "POST", body: body, timeout: 180)
+                    // Library questions can take several searches and reads: allow longer.
+                    var req = try request(scope.chatPath, method: "POST", body: body, timeout: 300)
                     req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
                     let (bytes, resp) = try await session.bytes(for: req)
                     guard let http = resp as? HTTPURLResponse else { throw APIError.badResponse }

@@ -15,6 +15,8 @@ offline listening.
   (see "Web client" below). Built in v1.1.
 - Natural speech: Kokoro, an open model that runs on the server (v1.2, replacing Piper as default).
 - Discuss: text and voice Q&A about an article, on the web and iPhone (v1.2, see "Discuss").
+- Search and Ask your library: full-text search over every save, and Discuss across the whole
+  library (v1.4, see "Search and Discuss across the library").
 - Save more than links: the page as Safari shows it (so subscriptions you're signed in to work)
   and plain text (v1.2, see "Saving paywalled pages and text").
 - Private by default: nothing is exposed to the internet; speech runs locally.
@@ -93,9 +95,9 @@ ever inserted as text, never as HTML.
 | `LibraryStore` | Article list, cached to disk so the app opens offline; refreshes every 4 s while anything is processing |
 | `AudioPlayer` | One `AVPlayer`: background audio, Now Playing and lock-screen controls, 0.8–2.0× speed, resume and progress sync |
 | `DownloadManager` | Saves audio and text per article in Application Support (excluded from iCloud backup) |
-| `ChatStore` | One article's conversations: loads threads, streams an answer (`POST /chat`, server-sent events), keeps the saved copy |
+| `ChatStore` | Conversations for one article or the whole library (`ChatScope`): loads threads, streams an answer (server-sent events), keeps the saved copy |
 | `VoiceChat` | Hands-free talk: on-device `SFSpeechRecognizer` when supported, ends a question after a 1.6 s pause, speaks answers through `/api/speak` sentence by sentence (`ReplySpeaker`), listens again; tap the mic to interrupt. Switches the audio session to play-and-record while talking and back after |
-| Views | Library (Unread / All / Offline), article (summary, full text, listen buttons, Discuss), Discuss sheet, mini player, settings, add link or text |
+| Views | Library (Unread / All / Offline, search, Ask your library), article (summary, full text, listen buttons, Discuss), Discuss sheet for an article or the library, mini player, settings, add link or text |
 
 ## Data flow for one link
 
@@ -155,6 +157,9 @@ session cookie (plus `X-Readcast-Web: 1` on anything that isn't a GET).
 | `DELETE /api/articles/{id}` | Delete row and files (and its conversations) |
 | `POST /api/articles/{id}/chat` | `{message, conversation_id?, voice?}` → server-sent events: `conversation`, `status`, `delta`, then `done` (saved answer with `sources`) or `error` |
 | `GET /api/articles/{id}/conversations` | That article's conversations, newest first |
+| `GET /api/search?q&limit` | Full-text search over titles, summaries and text: `{query, items: [{article, snippet}]}`, best first; matched words in `snippet` are wrapped in `**` |
+| `POST /api/library/chat` | Like an article's chat, about the whole library; `done` sources carry `article_id` for saved items |
+| `GET /api/library/conversations` | Library conversations, newest first (`article_id` is null) |
 | `GET /api/conversations/{cid}` | One conversation with its messages (`role`, `text`, `sources`, `voice`) |
 | `DELETE /api/conversations/{cid}` | Delete a conversation |
 | `POST /api/speak` | `{text}` (≤ 1,500 chars) → `audio/wav`, spoken by the server's voice; used for spoken answers |
@@ -223,7 +228,7 @@ blog pages.
 
 ## Testing
 
-`backend/tests/` (pytest, 58 tests) runs the whole pipeline with a fake TTS engine that writes real
+`backend/tests/` (pytest, 75 tests) runs the whole pipeline with a fake TTS engine that writes real
 WAV files, so ffmpeg encoding, durations and HTTP Range streaming are exercised for real. It covers
 auth, de-duplication, failure and retry, summary failure, redirects into private addresses, PDF and
 size limits, extraction, chunking, the Claude request shape (with a fake client), and the web
@@ -231,7 +236,10 @@ client's sign-in, cookie auth, CSRF header, sign-out and its page and security h
 it also covers Kokoro setup and `revoice`, chat streaming, storage and history replay (fake chatter),
 the Claude chat request shape, paused-turn resume and source extraction (fake streaming client),
 `/api/speak`, and saving captured pages (no fetch, teaser replaced) and plain text. CI runs it on
-every push (`.github/workflows/backend.yml`).
+every push (`.github/workflows/backend.yml`). Since v1.4, `test_library.py` covers search (stemming,
+the any-word fallback, snippets, deletes), the index backfill, the conversations-table migration,
+library chat storage and replay with hidden tool steps, the library tools' paging and input
+checks, and the Claude tool loop with a fake streaming client.
 
 ## Saving paywalled pages and text (built in v1.2)
 
@@ -290,6 +298,51 @@ step, not on the Web Store):
    Overcast or Apple Podcasts can play the queue, a multi-voice podcast-style digest of the day's
    saves, an MCP server so Claude Code can search the library, and Siri / Shortcuts "Save to Readcast".
 
+## Search and Discuss across the library (built in v1.4)
+
+**Search.** Every save's title, summary and full text go into a SQLite FTS5 index
+(`articles_fts`, Porter stemming, diacritics folded) as soon as its summary is written; the
+server indexes anything missing when it starts, so older libraries are covered after one restart.
+`GET /api/search` ranks with BM25 (title weighted 10, summary 4, body 1) and returns the best
+passage as a snippet. Each word must match (prefix match for words of 3+ letters); when nothing
+matches every word it falls back to any word. Queries are reduced to quoted words, so FTS syntax
+in what you type can't break or widen a search. No extra service or model, and a search over a
+few thousand saves takes milliseconds.
+
+**Ask your library.** `POST /api/library/chat` is Discuss without one article in the prompt.
+Claude gets three client tools over the index and runs as many rounds as it needs (up to 8):
+
+- `search_library(query, limit)`: ranked matches with snippet, saved date and the start of the
+  summary.
+- `recent_saves(days, limit)`: the newest saves, for "what did I save this week?".
+- `read_article(id, offset)`: details, summary and text 20,000 characters at a time.
+
+Plus web search and web fetch as in article Discuss, for what the library doesn't cover. The
+system prompt holds fixed instructions and a one-line overview (today's date, how many saves,
+the date range). Tool inputs stream eagerly and are checked before running; a bad input goes back
+to Claude as an error result to fix, and a tool call cut off by `max_tokens` is never run. Every
+step (tool calls and results) is stored with the turn and replayed exactly; the apps see only the
+question and the answer (stored text is empty for tool steps). Sources are the saves Claude read
+(or, if it read none, its top search hits) with `article_id`, then any web pages.
+
+**Why full-text search and not embeddings.** Claude rewrites the query and searches again when
+the first words miss, which covers most of what semantic search adds for one person's library,
+and FTS5 needs nothing new on the server (no embedding model or vector store to run or pay for).
+If it ever falls short, add an embeddings column (a small local model through ONNX, like Kokoro)
+and blend its scores into `search_library`; the tool interface stays the same.
+
+**Clients.** Web: a search box above the library (results with the matching passage), an "Ask
+your library" page with the same Discuss panel, and sources that open the saved article.
+iPhone: a search field on the library, and an Ask your library button (sparkle icon) that opens
+the Discuss sheet for the whole library; a saved source opens the article inside the sheet.
+
+**Storage.** `conversations.article_id` became nullable (null for the library); the server
+rebuilds the table on first start, keeping every conversation and message.
+
+**Backlog.** File uploads (PDF, Word, text files) saved like articles, so they're searchable and
+discussable too; filters in search (site, date, read or unread); an MCP server over the same tools
+so Claude Code or Claude Desktop can search the library.
+
 ## Discuss: talk about what you saved (built in v1.2)
 
 Ask questions about an article by typing or by voice, on the web client and the iPhone. Answers
@@ -331,8 +384,7 @@ phone supports it. Needs microphone and speech-recognition permission (strings i
   truth for history.
 - "Ask about this" in the player: open voice discussion at the current position, passing the
   surrounding paragraph so "what did they mean by that?" works.
-- A `search_library` tool over your other saves ("what else have I saved about this?"), backed by
-  SQLite FTS5.
+- Give an article's Discuss the library tools too ("what else have I saved about this?").
 - Cost: each answer's usage (tokens, searches) is stored in `messages.usage_json`; show a
   per-conversation cost in Settings and cap searches per day.
 - Privacy: questions and article text go to Anthropic (search queries to its search provider);

@@ -86,6 +86,9 @@ curl -s -H "Authorization: Bearer $TOKEN" $BASE/api/articles | python3 -m json.t
 cd ~/readcast && git pull && cd backend && docker compose up -d --build
 ```
 
+Database changes apply on start. The first start with search (v1.4) also indexes every article
+already saved, in the background; it takes seconds even for a large library.
+
 ### Changing the voice
 
 Set `READCAST_TTS_ENGINE` / `READCAST_KOKORO_VOICE` in `.env`, run `docker compose up -d`, then

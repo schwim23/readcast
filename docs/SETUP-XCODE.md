@@ -92,6 +92,14 @@ loud. **Talk** starts a hands-free back-and-forth: it listens, answers out loud 
 as the articles, and listens again; tap the mic to interrupt, **End talk** to stop. The first time,
 iOS asks for Microphone and Speech Recognition access; recognition runs on the phone when it can.
 
+## 7. Search and ask your library
+
+Pull down on the library to show the search field; results come from everything saved on the
+server (not only what's on the phone), with the matching passage under each. The sparkle button
+at the top right opens **Ask your library**: the same Discuss sheet, with questions across all
+your saves. Saved items an answer drew on are listed under it; tap one to open it. Needs a server
+updated to v1.4 or later.
+
 ## Keeping Tailscale on
 
 In the Tailscale iOS app, turn on **VPN On Demand** so it reconnects by itself when you leave

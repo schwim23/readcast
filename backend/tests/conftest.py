@@ -78,6 +78,27 @@ class FakeChatter:
                                              usage={"input_tokens": 10})}
 
 
+    def stream_library(self, *, tools, history, question, voice):
+        """Searches the library with the question, like Claude's first step would, and
+        stores the tool round so the API's handling of hidden steps is exercised."""
+        from readcast.chat import ChatError, Turn
+
+        self.calls.append(dict(library=True, history=history, question=question, voice=voice))
+        yield {"type": "status", "text": "Searching your library…"}
+        if self.error:
+            raise ChatError(self.error)
+        out, _ = tools.run("search_library", {"query": question})
+        for word in self.answer.split(" "):
+            yield {"type": "delta", "text": word + " "}
+        call = {"type": "tool_use", "id": "tu1", "name": "search_library", "input": {"query": question}}
+        rows = [{"role": "user", "content": question},
+                {"role": "assistant", "content": [call]},
+                {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "tu1", "content": out}]},
+                {"role": "assistant", "content": [{"type": "text", "text": self.answer}]}]
+        yield {"type": "done", "turn": Turn(rows=rows, text=self.answer, sources=tools.sources(),
+                                             usage={"input_tokens": 10})}
+
+
 class FakeFetcher:
     def __init__(self, pages: dict[str, str] | None = None):
         self.pages = pages or {}

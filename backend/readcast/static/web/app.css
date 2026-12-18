@@ -107,6 +107,19 @@ main:focus { outline: none; }
 .row.read .dot { visibility: hidden; }
 .empty { padding: 40px 16px; text-align: center; color: var(--muted); }
 
+/* Search and Ask your library */
+.search-bar { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; }
+.search-bar input { flex: 1; min-width: 0; font: inherit; color: inherit; background: var(--surface);
+  border: 1px solid var(--line); border-radius: 999px; padding: 8px 14px; }
+.search-bar input:focus { outline: none; border-color: var(--accent); }
+.search-bar a.button { border: 1px solid var(--line); border-radius: 999px; padding: 7px 14px; white-space: nowrap;
+  text-decoration: none; color: inherit; background: var(--surface); }
+.search-bar a.button:hover { border-color: var(--accent); }
+.count { font-size: 0.85rem; margin: 0 0 8px; }
+.snippet { font-size: 0.88rem; color: var(--muted); margin-top: 3px; display: -webkit-box; -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical; overflow: hidden; }
+.snippet mark { background: transparent; color: inherit; font-weight: 600; }
+
 .text-form { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; background: var(--surface);
   border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; }
 .text-form input, .text-form textarea { font: inherit; color: inherit; background: var(--bg);

@@ -19,6 +19,9 @@ const state = {
   pollTimer: null,
   textCache: new Map(),
   tab: "summary",
+  extra: new Map(),        // articles opened from search or a source, older than the newest 200
+  search: { q: "", items: null, timer: null, seq: 0 },
+  listArea: null,
 };
 
 // ---------- small helpers ----------
@@ -115,7 +118,13 @@ async function refresh() {
   return data;
 }
 
-function byId(id) { return state.articles.find(a => a.id === id); }
+function byId(id) { return state.articles.find(a => a.id === id) || state.extra.get(id); }
+
+// A conversation is open (article Discuss tab or Ask your library): re-rendering would
+// steal focus from the question box.
+function inChat() {
+  return (state.tab === "discuss" && location.hash.startsWith("#/a/")) || location.hash === "#/ask";
+}
 
 function upsert(a) {
   const i = state.articles.findIndex(x => x.id === a.id);
@@ -129,7 +138,7 @@ function schedulePoll() {
   state.pollTimer = setTimeout(async () => {
     if (document.hidden || !state.signedIn) { schedulePoll(); return; }
     // Re-rendering mid-conversation would steal focus from the question box.
-    const chatting = (state.tab === "discuss" && location.hash.startsWith("#/a/")) || state.showTextForm;
+    const chatting = inChat() || state.showTextForm || document.activeElement?.id === "search";
     try { await refresh(); if (!chatting) render(); } catch (e) { report(e); }
   }, busy ? 4000 : 60000);
 }
@@ -370,7 +379,9 @@ function showSignIn(message) {
 function render() {
   if (!state.signedIn) return;
   const m = location.hash.match(/^#\/a\/([0-9a-f]+)$/);
-  if (m) renderArticle(m[1]); else renderLibrary();
+  if (m) renderArticle(m[1]);
+  else if (location.hash === "#/ask") renderAsk();
+  else renderLibrary();
   player.paint();
 }
 
@@ -397,6 +408,12 @@ function textForm() {
 
 function renderLibrary() {
   document.title = "Readcast";
+  const area = h("div", {}, ...(state.search.q ? [searchResults()] : libraryNodes()));
+  state.listArea = area;
+  view().replaceChildren(state.showTextForm ? textForm() : "", searchBar(), area);
+}
+
+function libraryNodes() {
   const filters = [["unread", "Unread"], ["all", "All"], ["processing", "In progress"]];
   const list = state.articles.filter(a =>
     state.filter === "unread" ? !a.is_read :
@@ -417,10 +434,73 @@ function renderLibrary() {
     : h("ul", { class: "list" }, list.map(rowView));
 
   const more = state.articles.length < state.total
-    ? h("p", { class: "muted center" }, "Showing the newest " + state.articles.length + ".")
+    ? h("p", { class: "muted center" }, "Showing the newest " + state.articles.length + ". Search finds the rest.")
     : null;
 
-  view().replaceChildren(state.showTextForm ? textForm() : "", tabs, body, more || "");
+  return [tabs, body, more || ""];
+}
+
+// ---------- search, and asking the whole library ----------
+
+function searchBar() {
+  const input = h("input", { id: "search", type: "search", placeholder: "Search everything you've saved…",
+    "aria-label": "Search your library", autocomplete: "off", value: state.search.q,
+    oninput: () => runSearch(input.value) });
+  return h("div", { class: "search-bar" }, input,
+    h("a", { class: "button", href: "#/ask", title: "Ask a question across everything you've saved" }, "Ask your library"));
+}
+
+function runSearch(q) {
+  const s = state.search;
+  s.q = q.trim();
+  clearTimeout(s.timer);
+  if (!s.q) { s.items = null; fillList(); return; }
+  s.timer = setTimeout(async () => {
+    const seq = ++s.seq;
+    try {
+      const data = await api("/api/search?limit=30&q=" + encodeURIComponent(s.q));
+      if (seq !== s.seq) return;  // a newer search is on its way
+      s.items = data.items;
+      for (const hit of data.items) if (!state.articles.some(a => a.id === hit.article.id)) state.extra.set(hit.article.id, hit.article);
+      fillList();
+    } catch (e) { report(e); }
+  }, 250);
+}
+
+function fillList() {
+  if (!state.listArea || !state.listArea.isConnected) { render(); return; }
+  state.listArea.replaceChildren(...(state.search.q ? [searchResults()] : libraryNodes()));
+}
+
+// Snippets mark matched words with **; show them bold, as text nodes only.
+function snippetNodes(snippet) {
+  return snippet.split("**").map((part, i) => i % 2 ? h("mark", {}, part) : part);
+}
+
+function searchResults() {
+  const s = state.search;
+  if (s.items === null) return h("p", { class: "muted center" }, "Searching…");
+  if (!s.items.length) {
+    return h("div", { class: "list" }, h("p", { class: "empty" }, "Nothing saved matches \u201c" + s.q + "\u201d. ",
+      h("a", { href: "#/ask" }, "Ask your library"), " to look by meaning instead."));
+  }
+  return h("div", {},
+    h("p", { class: "count muted" }, s.items.length + (s.items.length === 1 ? " match" : " matches")),
+    h("ul", { class: "list" }, s.items.map(hit => {
+      const row = rowView(byId(hit.article.id) || hit.article);
+      if (hit.snippet) row.querySelector(".row-main").append(h("div", { class: "snippet" }, snippetNodes(hit.snippet)));
+      return row;
+    })));
+}
+
+function renderAsk() {
+  document.title = "Ask your library · Readcast";
+  view().replaceChildren(
+    h("a", { class: "back", href: "#/" }, "← Library"),
+    h("article", { class: "article" },
+      h("header", {}, h("h1", {}, "Ask your library"),
+        h("div", { class: "meta" }, "Questions across everything you've saved. Claude searches your saves, reads the ones that matter, and checks the web when they don't cover it.")),
+      discuss.panelFor("library")));
 }
 
 function rowView(a) {
@@ -460,8 +540,13 @@ function paragraphs(text) {
 function renderArticle(id) {
   const a = byId(id);
   if (!a) {
-    view().replaceChildren(h("a", { class: "back", href: "#/" }, "← Library"),
-      h("p", { class: "empty" }, "Article not found."));
+    // Older than the newest 200 (opened from a search or a source): fetch it once.
+    const msg = h("p", { class: "empty" }, "Loading…");
+    view().replaceChildren(h("a", { class: "back", href: "#/" }, "← Library"), msg);
+    api("/api/articles/" + id).then(art => {
+      state.extra.set(id, art);
+      if (location.hash === "#/a/" + id) render();
+    }).catch(e => { msg.textContent = "Article not found."; if (e.message !== "No such article") report(e); });
     return;
   }
   document.title = title(a) + " · Readcast";
@@ -507,7 +592,7 @@ function renderArticle(id) {
   if (state.tab === "discuss") {
     view().replaceChildren(
       h("a", { class: "back", href: "#/" }, "← Library"),
-      h("article", { class: "article" }, header, notice, listen, toolbar, seg, discuss.panelFor(a)));
+      h("article", { class: "article" }, header, notice, listen, toolbar, seg, discuss.panelFor(a.id)));
     return;
   }
 
@@ -623,14 +708,20 @@ const speaker = {
 };
 
 const discuss = {
-  articleId: null, panel: null, conv: null, convs: [], sending: false, rec: null, listening: false,
+  // scope: an article id, or "library" for questions across everything saved.
+  scope: null, panel: null, conv: null, convs: [], sending: false, rec: null, listening: false,
   voice: load("voiceReplies", false), talk: false,
 
-  panelFor(a) {
-    if (this.panel && this.articleId === a.id) return this.panel;
+  get library() { return this.scope === "library"; },
+  get hash() { return this.library ? "#/ask" : "#/a/" + this.scope; },
+  get chatUrl() { return this.library ? "/api/library/chat" : "/api/articles/" + this.scope + "/chat"; },
+  get listUrl() { return this.library ? "/api/library/conversations" : "/api/articles/" + this.scope + "/conversations"; },
+
+  panelFor(scope) {
+    if (this.panel && this.scope === scope) return this.panel;
     this.reset();
-    this.articleId = a.id;
-    this.build(a);
+    this.scope = scope;
+    this.build();
     this.loadConversations().catch(report);
     return this.panel;
   },
@@ -641,14 +732,15 @@ const discuss = {
     this.panel = null; this.conv = null; this.convs = []; this.talk = false; this.sending = false;
   },
 
-  build(a) {
+  build() {
     const els = this.els = {};
     els.select = h("select", { "aria-label": "Conversation", onchange: () => this.open(els.select.value) });
     els.newBtn = h("button", { type: "button", onclick: () => this.newConversation() }, "New");
     els.delBtn = h("button", { type: "button", class: "danger", hidden: true, onclick: () => this.deleteConversation() }, "Delete");
     els.log = h("div", { class: "chat-log", "aria-live": "polite" });
     els.status = h("div", { class: "chat-status muted", hidden: true });
-    els.input = h("textarea", { rows: "2", placeholder: "Ask about this article…", "aria-label": "Your question",
+    els.input = h("textarea", { rows: "2", "aria-label": "Your question",
+      placeholder: this.library ? "Ask about anything you've saved…" : "Ask about this article…",
       onkeydown: e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); this.send(); } } });
     els.send = h("button", { type: "button", class: "primary", onclick: () => this.send() }, "Send");
     els.mic = h("button", { type: "button", class: "icon", title: "Ask by voice", "aria-label": "Ask by voice",
@@ -660,9 +752,9 @@ const discuss = {
       onclick: () => this.toggleTalk() }, "Start talking");
     els.stop = h("button", { type: "button", hidden: true, onclick: () => this.stopAll() }, "Stop");
 
-    const empty = h("p", { class: "muted chat-empty" },
-      "Ask anything about this article. Answers start from the article, and Claude searches the web for what it doesn't cover.");
-    els.log.append(empty);
+    els.log.append(h("p", { class: "muted chat-empty" }, this.library
+      ? "Ask across everything you've saved: \u201cWhat have I read about batteries?\u201d, \u201cWhat did I save this week?\u201d, \u201cCompare what my saves say about rate cuts.\u201d Answers name the saves they draw on."
+      : "Ask anything about this article. Answers start from the article, and Claude searches the web for what it doesn't cover."));
 
     this.panel = h("section", { class: "discuss" },
       h("div", { class: "chat-bar" }, els.select, els.newBtn, els.delBtn),
@@ -675,9 +767,9 @@ const discuss = {
   },
 
   async loadConversations() {
-    const id = this.articleId;
-    const convs = await api("/api/articles/" + id + "/conversations");
-    if (id !== this.articleId) return;
+    const scope = this.scope;
+    const convs = await api(this.listUrl);
+    if (scope !== this.scope) return;
     this.convs = convs;
     this.fillSelect();
     if (convs.length) await this.open(convs[0].id);
@@ -705,7 +797,8 @@ const discuss = {
   newConversation() {
     speaker.stop();
     this.conv = null;
-    this.els.log.replaceChildren(h("p", { class: "muted chat-empty" }, "New conversation. Ask anything about this article."));
+    this.els.log.replaceChildren(h("p", { class: "muted chat-empty" },
+      "New conversation. Ask anything about " + (this.library ? "what you've saved." : "this article.")));
     this.fillSelect();
     this.els.input.focus();
   },
@@ -724,8 +817,12 @@ const discuss = {
     if (m.sources && m.sources.length) {
       el.append(h("div", { class: "sources" }, "Sources: ",
         m.sources.map((s, i) => {
-          const href = safeHttpUrl(s.url);
           const label = s.title.length > 60 ? s.title.slice(0, 57) + "…" : s.title;
+          // A saved item opens in Readcast; a web page opens in a new tab.
+          if (s.article_id && /^[0-9a-f]+$/.test(s.article_id)) {
+            return [i ? " · " : "", h("a", { href: "#/a/" + s.article_id, class: "saved-source" }, "📄 " + label)];
+          }
+          const href = safeHttpUrl(s.url);
           return [i ? " · " : "", href ? h("a", { href, target: "_blank", rel: "noopener noreferrer" }, label) : label];
         })));
     }
@@ -753,9 +850,9 @@ const discuss = {
     this.scroll();
     this.setStatus("Thinking…");
     let raw = "";
-    const articleId = this.articleId;
+    const scope = this.scope;
     try {
-      const res = await fetch("/api/articles/" + articleId + "/chat", {
+      const res = await fetch(this.chatUrl, {
         method: "POST", credentials: "same-origin",
         headers: { "Content-Type": "application/json", "X-Readcast-Web": "1" },
         body: JSON.stringify({ message: question, conversation_id: this.conv ? this.conv.id : null, voice: spoken || viaVoice }),
@@ -780,7 +877,7 @@ const discuss = {
           const dataLine = /^data: (.*)$/m.exec(block)?.[1];
           if (!ev || dataLine === undefined) continue;
           const data = JSON.parse(dataLine);
-          if (articleId !== this.articleId) continue;  // user navigated away; drop the rest
+          if (scope !== this.scope) continue;  // user navigated away; drop the rest
           if (ev === "conversation") {
             if (!this.conv) {
               this.conv = { id: data.id, title: data.title, messages: [] };
@@ -901,7 +998,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   window.addEventListener("hashchange", () => {
     if (location.hash.startsWith("#/a/")) state.tab = "summary";
-    if (discuss.articleId && location.hash !== "#/a/" + discuss.articleId) { discuss.reset(); discuss.articleId = null; }
+    if (discuss.scope && location.hash !== discuss.hash) { discuss.reset(); discuss.scope = null; }
     render();
     window.scrollTo(0, 0);
   });
@@ -935,7 +1032,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden && state.signedIn) refresh().then(() => { if (state.tab !== "discuss") render(); }).catch(report);
+    if (!document.hidden && state.signedIn) refresh().then(() => { if (!inChat() && document.activeElement?.id !== "search") render(); }).catch(report);
   });
 
   start();

@@ -76,11 +76,43 @@ struct Health: Codable {
     let chat: String?  // "anthropic" or "none"; absent on older servers
 }
 
-// MARK: Discuss (chat about an article)
+// MARK: Discuss (chat about an article, or the whole library)
+
+/// What a conversation is about: one article, or everything saved.
+enum ChatScope: Hashable {
+    case article(String)
+    case library
+
+    var conversationsPath: String {
+        switch self {
+        case let .article(id): "/api/articles/\(id)/conversations"
+        case .library: "/api/library/conversations"
+        }
+    }
+
+    var chatPath: String {
+        switch self {
+        case let .article(id): "/api/articles/\(id)/chat"
+        case .library: "/api/library/chat"
+        }
+    }
+
+    var articleID: String? {
+        if case let .article(id) = self { return id }
+        return nil
+    }
+}
 
 struct ChatSource: Codable, Hashable {
-    let url: String
+    let url: String  // empty for a saved note with no link
     let title: String
+    let articleId: String?  // set when the source is something in the library
+
+    /// A web page to open in the browser (saved items open in Readcast instead).
+    var webURL: URL? {
+        guard let url = URL(string: url), ["http", "https"].contains(url.scheme ?? "") else { return nil }
+        return url
+    }
 }
 
 struct ChatMessage: Codable, Identifiable, Hashable {
@@ -96,7 +128,7 @@ struct ChatMessage: Codable, Identifiable, Hashable {
 
 struct Conversation: Codable, Identifiable, Hashable {
     let id: String
-    let articleId: String
+    let articleId: String?  // nil: a conversation about the whole library
     let title: String
     let messageCount: Int
     let createdAt: String
@@ -105,12 +137,24 @@ struct Conversation: Codable, Identifiable, Hashable {
 
 struct ConversationDetail: Codable {
     let id: String
-    let articleId: String
+    let articleId: String?
     let title: String
     let messages: [ChatMessage]
 }
 
-/// One server-sent event from POST /api/articles/{id}/chat.
+// MARK: Search
+
+struct SearchHit: Codable, Hashable {
+    let article: Article
+    let snippet: String  // the best-matching passage; matched words are wrapped in ** **
+}
+
+struct SearchResults: Codable {
+    let query: String
+    let items: [SearchHit]
+}
+
+/// One server-sent event from POST /api/articles/{id}/chat or /api/library/chat.
 enum ChatEvent {
     case conversation(id: String, title: String)
     case status(String)

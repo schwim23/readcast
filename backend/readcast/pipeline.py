@@ -163,6 +163,10 @@ def process(row: dict, deps: Deps) -> None:
             summary_error = str(e)
             log.warning("summary failed for %s: %s", article_id, e)
         db.update(article_id, summary=summary, summary_error=summary_error)
+        try:  # searchable from here on, even before the audio is done
+            db.index_article(article_id, title=row.get("title"), summary=summary, body=text)
+        except Exception:  # noqa: BLE001 - search is a bonus; never fail the article over it
+            log.exception("couldn't index article %s for search", article_id)
 
         # 3. Speak.
         _still_there(db, article_id)

@@ -1,8 +1,10 @@
 import SwiftUI
 
-/// Talk with Claude about one article, by typing or by voice.
+/// Talk with Claude about one article, or across the whole library, by typing or by voice.
 struct DiscussView: View {
-    let article: Article
+    let scope: ChatScope
+    private let heading: String
+    private let intro: String
 
     @Environment(AudioPlayer.self) private var player
     @Environment(\.dismiss) private var dismiss
@@ -10,23 +12,35 @@ struct DiscussView: View {
     @State private var chat: ChatStore
     @State private var voice = VoiceChat()
     @State private var draft = ""
+    @State private var path: [String] = []  // saved items opened from an answer's sources
     @FocusState private var inputFocused: Bool
 
     init(article: Article) {
-        self.article = article
-        _chat = State(initialValue: ChatStore(articleID: article.id))
+        scope = .article(article.id)
+        heading = article.displayTitle
+        intro = "Ask anything about this article. Answers start from the article, and Claude searches the web for what it doesn't cover."
+        _chat = State(initialValue: ChatStore(scope: scope))
+    }
+
+    /// Questions across everything saved.
+    init() {
+        scope = .library
+        heading = "Ask your library"
+        intro = "Ask across everything you've saved: \u{201C}What have I read about batteries?\u{201D}, \u{201C}What did I save this week?\u{201D}, \u{201C}Compare what my saves say about rate cuts.\u{201D} Answers name the saves they draw on; tap one to open it."
+        _chat = State(initialValue: ChatStore(scope: scope))
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             VStack(spacing: 0) {
                 messageList
                 Divider()
                 voiceBar
                 inputBar
             }
-            .navigationTitle("Discuss")
+            .navigationTitle(scope == .library ? "Ask your library" : "Discuss")
             .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(for: String.self) { id in ArticleDetailView(articleID: id) }
             .toolbar { toolbar }
             .task {
                 wire()
@@ -55,14 +69,13 @@ struct DiscussView: View {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     if chat.messages.isEmpty && !chat.isSending {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text(article.displayTitle).font(.headline)
-                            Text("Ask anything about this article. Answers start from the article, and Claude searches the web for what it doesn't cover.")
-                                .foregroundStyle(.secondary)
+                            Text(heading).font(.headline)
+                            Text(intro).foregroundStyle(.secondary)
                         }
                         .padding(.vertical, 24)
                     }
                     ForEach(chat.messages) { message in
-                        MessageBubble(message: message) { openURL($0) }
+                        MessageBubble(message: message, open: { openURL($0) }, openSaved: { path.append($0) })
                             .id(message.id)
                     }
                     if chat.isSending {
@@ -120,7 +133,7 @@ struct DiscussView: View {
             }
             .accessibilityLabel(voice.phase == .listening ? "Stop listening" : "Ask by voice")
 
-            TextField("Ask about this article…",
+            TextField(scope == .library ? "Ask about anything you've saved…" : "Ask about this article…",
                       text: voice.phase == .listening ? .constant(voice.transcript) : $draft,
                       axis: .vertical)
                 .lineLimit(1...5)
@@ -198,6 +211,7 @@ struct DiscussView: View {
 private struct MessageBubble: View {
     let message: ChatMessage
     let open: (URL) -> Void
+    let openSaved: (String) -> Void
 
     var body: some View {
         HStack {
@@ -208,8 +222,14 @@ private struct MessageBubble: View {
                 if !message.sources.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Sources").font(.caption.bold()).foregroundStyle(.secondary)
-                        ForEach(message.sources, id: \.url) { s in
-                            if let url = URL(string: s.url), ["http", "https"].contains(url.scheme ?? "") {
+                        ForEach(message.sources, id: \.self) { s in
+                            if let id = s.articleId {
+                                Button { openSaved(id) } label: {
+                                    Label(s.title, systemImage: "doc.text").font(.caption).lineLimit(1)
+                                }
+                                .buttonStyle(.plain)
+                                .foregroundStyle(.tint)
+                            } else if let url = s.webURL {
                                 Button { open(url) } label: {
                                     Label(s.title, systemImage: "link").font(.caption).lineLimit(1)
                                 }

@@ -12,6 +12,7 @@ struct ArticleDetailView: View {
     @State private var fullText: String?
     @State private var textError: String?
     @State private var showDiscuss = false
+    @State private var lookedUp = false
 
     enum Tab: String, CaseIterable { case summary = "Summary", article = "Article" }
 
@@ -51,8 +52,14 @@ struct ArticleDetailView: View {
             .safeAreaInset(edge: .bottom) {
                 if player.article != nil { PlayerBar() }
             }
-        } else {
+        } else if lookedUp {
             ContentUnavailableView("Article not found", systemImage: "doc.questionmark")
+        } else {
+            // Older than the newest 200 (opened from a search or a source): fetch it.
+            ProgressView().task {
+                _ = await library.load(articleID)
+                lookedUp = true
+            }
         }
     }
 

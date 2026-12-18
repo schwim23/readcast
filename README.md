@@ -10,14 +10,16 @@ talk with Claude about what you saved, on your iPhone or in a browser.
 Share a page from Safari (or any app) to Readcast. A small self-hosted server keeps the clean text,
 writes a short summary with Claude, and reads both the summary and the full article aloud with a
 natural local voice (Kokoro). Read, listen, download for offline, or open **Discuss** to ask
-questions about the article by typing or by voice.
+questions about the article by typing or by voice. Search finds anything you've saved, and **Ask
+your library** discusses everything at once ("what have I read about solid-state batteries?").
 
 ```
 iPhone share sheet ─┐                                             your server (Docker)
 Readcast iPhone app ├─(HTTPS + token or session, via Tailscale)──► ├─ capture or fetch + extract (trafilatura)
 Web browser, Chrome ┘                                             ├─ summarize (Claude)
                                                                   ├─ speak (Kokoro TTS → .m4a)
-                                                                  ├─ Discuss: chat with Claude + web search
+                                                                  ├─ search index (SQLite FTS5)
+                                                                  ├─ Discuss one article or the whole library (Claude + web search)
                                                                   └─ store + serve (SQLite + files, web client)
 ```
 
@@ -70,6 +72,16 @@ The web client, with a few demo articles.
   (Chrome, Edge or Safari; not Firefox). Conversations are saved on the server per article, so
   they're shared between devices.
 
+**Search and Ask your library**
+- Search box over everything you've saved: titles, summaries and full text, with word stemming
+  (search "charging" finds "charge") and the matching passage shown under each result. Older
+  saves are indexed the first time the server starts with this version.
+- Ask your library: Discuss across all your saves at once, by text or voice. Claude searches your
+  library (a few different searches when the first misses), reads the saves that matter, connects
+  them, and names them as sources you can tap to open; it checks the web only when your saves
+  don't cover the question. Good for "what did I save this week?", "what do my saves say about
+  rate cuts?" or "summarize everything I've read about the Knicks".
+
 **Web client**
 - Everything above except offline downloads, in any browser on your tailnet at
   `https://your-server.<tailnet>.ts.net/`. Sign in with the API token; the sign-in lasts 90 days.
@@ -78,7 +90,8 @@ The web client, with a few demo articles.
 against a live server). The iPhone app, including the v1.2 code, builds in Xcode and runs on an
 iPhone; it has no automated tests.
 
-Email intake, PDFs and a podcast feed are planned; see [docs/PLAN.md](docs/PLAN.md) for the
+Email intake, PDF and file uploads (which search and Ask your library will cover too) and a podcast
+feed are planned; see [docs/PLAN.md](docs/PLAN.md) for the
 architecture, model and voice choices, and the backlog.
 
 ## Where the backend runs
@@ -136,7 +149,7 @@ stored in the iOS Keychain.
 cd backend
 python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements-dev.txt   # needs ffmpeg on PATH for the audio tests
-python -m pytest -q                   # 66 tests; no network or API key needed
+python -m pytest -q                   # 75 tests; no network or API key needed
 ```
 
 After changing the voice settings, re-render existing audio from `backend/` with

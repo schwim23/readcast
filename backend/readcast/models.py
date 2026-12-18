@@ -43,8 +43,9 @@ class SpeakRequest(BaseModel):
 
 
 class Source(BaseModel):
-    url: str
+    url: str  # "" for a saved note with no link
     title: str
+    article_id: str | None = None  # set when the source is an item in the library
 
 
 class ChatMessageOut(BaseModel):
@@ -58,7 +59,7 @@ class ChatMessageOut(BaseModel):
 
 class ConversationOut(BaseModel):
     id: str
-    article_id: str
+    article_id: str | None  # None: a conversation about the whole library
     title: str
     message_count: int
     created_at: str
@@ -140,3 +141,13 @@ class ArticleOut(BaseModel):
 class ArticleList(BaseModel):
     items: list[ArticleOut]
     total: int
+
+
+class SearchHit(BaseModel):
+    article: ArticleOut
+    snippet: str  # the best-matching passage; matched words are wrapped in ** **
+
+
+class SearchResults(BaseModel):
+    query: str
+    items: list[SearchHit]

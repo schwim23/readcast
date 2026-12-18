@@ -43,12 +43,13 @@ CREATE INDEX IF NOT EXISTS idx_articles_status ON articles(status, created_at);
 CREATE INDEX IF NOT EXISTS idx_articles_created ON articles(created_at);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_articles_url_key ON articles(url_key) WHERE url_key IS NOT NULL;
 
--- "Discuss": conversations about one article. Messages keep exactly what was sent to and
--- received from Claude (content_json, API form) so each later turn replays the history
--- unchanged; text and sources are the readable copy the apps show.
+-- "Discuss": conversations about one article, or about the whole library (article_id NULL).
+-- Messages keep exactly what was sent to and received from Claude (content_json, API form)
+-- so each later turn replays the history unchanged; text and sources are the readable copy
+-- the apps show (empty text marks a tool step the apps don't show).
 CREATE TABLE IF NOT EXISTS conversations (
     id TEXT PRIMARY KEY,
-    article_id TEXT NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+    article_id TEXT REFERENCES articles(id) ON DELETE CASCADE,
     title TEXT NOT NULL,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -67,6 +68,18 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id, id);
 """
+
+# Full-text index over every article's title, summary and text, for search and for
+# Discuss across the library. Kept in step by the pipeline; rebuilt for missing rows at start.
+FTS_SCHEMA = """
+CREATE VIRTUAL TABLE IF NOT EXISTS articles_fts USING fts5(
+    title, summary, body, article_id UNINDEXED,
+    tokenize = 'porter unicode61 remove_diacritics 2'
+);
+"""
+
+# Counted as a visible message: questions and answers, not tool steps (stored with no text).
+VISIBLE = "m.role IN ('user', 'assistant') AND m.text != ''"
 
 IN_PROGRESS = ("fetching", "summarizing", "speaking")
 
@@ -88,7 +101,35 @@ class Database:
         self._lock = threading.Lock()  # serialize writes across threads
         with self._connect() as conn:
             conn.execute("PRAGMA journal_mode=WAL")
+            self._migrate(conn)
             conn.executescript(SCHEMA)
+            conn.executescript(FTS_SCHEMA)
+
+    @staticmethod
+    def _migrate(conn: sqlite3.Connection) -> None:
+        """Bring an older database up to date. Each step checks before it changes anything."""
+        cols = {r["name"]: r for r in conn.execute("PRAGMA table_info(conversations)")}
+        if cols.get("article_id") is not None and cols["article_id"]["notnull"]:
+            # v1.3: library conversations have no article. SQLite can't drop NOT NULL in
+            # place, so rebuild the table; foreign keys go off first so dropping it doesn't
+            # cascade into the messages.
+            conn.execute("PRAGMA foreign_keys=OFF")
+            conn.executescript("""
+                BEGIN;
+                CREATE TABLE conversations_new (
+                    id TEXT PRIMARY KEY,
+                    article_id TEXT REFERENCES articles(id) ON DELETE CASCADE,
+                    title TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                INSERT INTO conversations_new SELECT id, article_id, title, created_at, updated_at
+                    FROM conversations;
+                DROP TABLE conversations;
+                ALTER TABLE conversations_new RENAME TO conversations;
+                COMMIT;
+            """)
+            conn.execute("PRAGMA foreign_keys=ON")
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path, timeout=30, check_same_thread=False)
@@ -134,7 +175,48 @@ class Database:
     def delete(self, article_id: str) -> bool:
         with self._lock, self.conn() as c:
             cur = c.execute("DELETE FROM articles WHERE id = ?", (article_id,))
+            c.execute("DELETE FROM articles_fts WHERE article_id = ?", (article_id,))
         return cur.rowcount > 0
+
+    # ---- search index -------------------------------------------------------
+
+    def index_article(self, article_id: str, *, title: str | None, summary: str | None, body: str) -> None:
+        with self._lock, self.conn() as c:
+            c.execute("DELETE FROM articles_fts WHERE article_id = ?", (article_id,))
+            c.execute("INSERT INTO articles_fts (title, summary, body, article_id) VALUES (?, ?, ?, ?)",
+                      (title or "", summary or "", body, article_id))
+
+    def unindexed(self) -> list[dict[str, Any]]:
+        """Articles with text (ready, or summarized but still speaking) that aren't in the index."""
+        with self.conn() as c:
+            rows = c.execute(
+                "SELECT * FROM articles WHERE status IN ('ready', 'speaking') AND id NOT IN"
+                " (SELECT article_id FROM articles_fts) ORDER BY created_at").fetchall()
+        return [dict(r) for r in rows]
+
+    def search(self, match: str, *, limit: int = 20) -> list[dict[str, Any]]:
+        """Best matches for an FTS5 query: article rows plus `snippet` (hits wrapped in **)."""
+        with self.conn() as c:
+            rows = c.execute(
+                "SELECT a.*, snippet(articles_fts, -1, '**', '**', '…', 24) AS snippet,"
+                " bm25(articles_fts, 10.0, 4.0, 1.0) AS score"
+                " FROM articles_fts JOIN articles a ON a.id = articles_fts.article_id"
+                " WHERE articles_fts MATCH ? ORDER BY score LIMIT ?", (match, limit)).fetchall()
+        return [dict(r) for r in rows]
+
+    def recent(self, *, since: str | None = None, limit: int = 20) -> list[dict[str, Any]]:
+        """Newest searchable articles, optionally saved on or after `since` (ISO time)."""
+        with self.conn() as c:
+            rows = c.execute(
+                "SELECT * FROM articles WHERE status IN ('ready', 'speaking') AND created_at >= ?"
+                " ORDER BY created_at DESC, rowid DESC LIMIT ?", (since or "", limit)).fetchall()
+        return [dict(r) for r in rows]
+
+    def library_stats(self) -> dict[str, Any]:
+        with self.conn() as c:
+            row = c.execute("SELECT COUNT(*) AS n, MIN(created_at) AS first, MAX(created_at) AS last"
+                            " FROM articles WHERE status IN ('ready', 'speaking')").fetchone()
+        return dict(row)
 
     def claim_next(self) -> dict[str, Any] | None:
         """Atomically move the oldest queued article to 'fetching' and return it."""
@@ -160,7 +242,7 @@ class Database:
 
     # ---- conversations ------------------------------------------------------
 
-    def create_conversation(self, article_id: str, title: str) -> dict[str, Any]:
+    def create_conversation(self, article_id: str | None, title: str) -> dict[str, Any]:
         ts = now_iso()
         cid = uuid.uuid4().hex[:12]
         with self._lock, self.conn() as c:
@@ -172,16 +254,19 @@ class Database:
         with self.conn() as c:
             row = c.execute(
                 "SELECT c.*, (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id"
-                " AND m.role IN ('user', 'assistant')) AS message_count FROM conversations c WHERE c.id = ?",
+                f" AND {VISIBLE}) AS message_count FROM conversations c WHERE c.id = ?",
                 (cid,)).fetchone()
         return dict(row) if row else None
 
-    def list_conversations(self, article_id: str) -> list[dict[str, Any]]:
+    def list_conversations(self, article_id: str | None) -> list[dict[str, Any]]:
+        """One article's conversations, or the library's when article_id is None."""
+        where = "c.article_id = ?" if article_id is not None else "c.article_id IS NULL"
+        args = (article_id,) if article_id is not None else ()
         with self.conn() as c:
             rows = c.execute(
                 "SELECT c.*, (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id"
-                " AND m.role IN ('user', 'assistant')) AS message_count FROM conversations c"
-                " WHERE c.article_id = ? ORDER BY c.updated_at DESC, c.rowid DESC", (article_id,)).fetchall()
+                f" AND {VISIBLE}) AS message_count FROM conversations c"
+                f" WHERE {where} ORDER BY c.updated_at DESC, c.rowid DESC", args).fetchall()
         return [dict(r) for r in rows]
 
     def delete_conversation(self, cid: str) -> bool:

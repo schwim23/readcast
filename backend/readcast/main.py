@@ -26,8 +26,10 @@ from .db import Database
 from .extract import fetch
 from .mikecast import build_scheduler as build_mikecast_scheduler
 from .chat import ChatError, build_chatter, dumps
+from .library import LibraryTools, backfill_index
+from .library import search as search_library
 from .models import (ArticleList, ArticleOut, ArticlePatch, ChatMessageOut, ChatRequest, ConversationDetail,
-                     ConversationOut, SaveRequest, SpeakRequest, WebSignIn)
+                     ConversationOut, SaveRequest, SearchHit, SearchResults, SpeakRequest, WebSignIn)
 from .textprep import speech_text
 from .db import IN_PROGRESS
 from .pipeline import (AUDIO_KINDS, Deps, audio_path, first_line_title, remove_files, save_captured,
@@ -121,6 +123,9 @@ def create_app(settings: Settings | None = None, deps: Deps | None = None) -> Fa
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        # Articles saved before search existed get indexed now (quick: a few ms each).
+        threading.Thread(target=backfill_index, args=(deps.db, deps.articles_dir), daemon=True,
+                         name="search-backfill").start()
         if settings.worker_enabled:
             worker.start()
         if mikecast:
@@ -342,7 +347,9 @@ def create_app(settings: Settings | None = None, deps: Deps | None = None) -> Fa
     @app.get("/api/conversations/{cid}", response_model=ConversationDetail, dependencies=auth)
     def get_conversation_detail(cid: str) -> ConversationDetail:
         conv = get_conversation(cid)
-        msgs = [message_out(m) for m in deps.db.messages(cid) if m["role"] in ("user", "assistant")]
+        # Tool calls and their results are stored too (with empty text); people see only the turns.
+        msgs = [message_out(m) for m in deps.db.messages(cid)
+                if m["role"] in ("user", "assistant") and m["text"]]
         return ConversationDetail(**conv, messages=msgs)
 
     @app.delete("/api/conversations/{cid}", status_code=status.HTTP_204_NO_CONTENT, dependencies=auth)
@@ -351,22 +358,18 @@ def create_app(settings: Settings | None = None, deps: Deps | None = None) -> Fa
         deps.db.delete_conversation(cid)
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
-    @app.post("/api/articles/{article_id}/chat", dependencies=auth,
-              responses={200: {"content": {"text/event-stream": {}}}})
-    def chat(article_id: str, body: ChatRequest) -> StreamingResponse:
-        """Server-sent events: `conversation` {id, title}, `status` {text}, `delta` {text},
-        then `done` {message} with the saved answer, or `error` {message}."""
-        row = get_row(article_id)
+    def require_chat() -> None:
         if deps.chatter is None or deps.chatter.name == "none":
             raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Discussion is turned off on this server.")
-        p = text_path(deps.articles_dir, article_id)
-        if not p.exists():
-            raise HTTPException(status.HTTP_409_CONFLICT, "The article text isn't ready yet.")
+
+    def answer(article_id: str | None, body: ChatRequest, run) -> StreamingResponse:
+        """Stream one Discuss turn as server-sent events and store it. `run(history, question)`
+        yields the chatter's events; article_id None means the library conversation."""
         question = body.message.strip()
         if body.conversation_id:
             conv = get_conversation(body.conversation_id)
             if conv["article_id"] != article_id:
-                raise HTTPException(status.HTTP_404_NOT_FOUND, "No such conversation for this article")
+                raise HTTPException(status.HTTP_404_NOT_FOUND, "No such conversation here")
         else:
             conv = deps.db.create_conversation(article_id, question[:80])
         cid = conv["id"]
@@ -375,21 +378,15 @@ def create_app(settings: Settings | None = None, deps: Deps | None = None) -> Fa
                 raise HTTPException(status.HTTP_409_CONFLICT, "Still answering the last question.")
             busy.add(cid)
         history = [{"role": m["role"], "content": json.loads(m["content_json"])} for m in deps.db.messages(cid)]
-        text = p.read_text(encoding="utf-8")
 
         def events():
             try:
                 yield sse("conversation", {"id": cid, "title": conv["title"]})
-                for ev in deps.chatter.stream(article=row, text=text, history=history, question=question,
-                                              voice=body.voice):
+                for ev in run(history, question):
                     if ev["type"] == "done":
                         turn = ev["turn"]
-                        rows = []
-                        for r in turn.rows:
-                            rows.append({"role": r["role"], "content_json": dumps(r["content"]),
-                                         "voice": body.voice,
-                                         "text": question if r["role"] == "user" else "",
-                                         })
+                        rows = [{"role": r["role"], "content_json": dumps(r["content"]), "voice": body.voice,
+                                 "text": question if i == 0 else ""} for i, r in enumerate(turn.rows)]
                         rows[-1].update(text=turn.text, sources_json=dumps(turn.sources),
                                         usage_json=dumps(turn.usage))
                         deps.db.add_messages(cid, rows)
@@ -400,7 +397,7 @@ def create_app(settings: Settings | None = None, deps: Deps | None = None) -> Fa
             except ChatError as e:
                 yield sse("error", {"message": str(e)})
             except Exception:  # noqa: BLE001 - report, don't kill the stream silently
-                log.exception("chat failed for article %s", article_id)
+                log.exception("chat failed (article %s)", article_id or "library")
                 yield sse("error", {"message": "Something went wrong answering that."})
             finally:
                 if not deps.db.messages(cid):  # a first question that failed leaves no empty thread
@@ -410,6 +407,43 @@ def create_app(settings: Settings | None = None, deps: Deps | None = None) -> Fa
 
         return StreamingResponse(events(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+    @app.post("/api/articles/{article_id}/chat", dependencies=auth,
+              responses={200: {"content": {"text/event-stream": {}}}})
+    def chat(article_id: str, body: ChatRequest) -> StreamingResponse:
+        """Server-sent events: `conversation` {id, title}, `status` {text}, `delta` {text},
+        then `done` {message} with the saved answer, or `error` {message}."""
+        row = get_row(article_id)
+        require_chat()
+        p = text_path(deps.articles_dir, article_id)
+        if not p.exists():
+            raise HTTPException(status.HTTP_409_CONFLICT, "The article text isn't ready yet.")
+        text = p.read_text(encoding="utf-8")
+        return answer(article_id, body, lambda history, question: deps.chatter.stream(
+            article=row, text=text, history=history, question=question, voice=body.voice))
+
+    # ---- The whole library: search, and Discuss across everything saved ---------
+
+    @app.get("/api/search", response_model=SearchResults, dependencies=auth)
+    def search(q: str = Query(min_length=1, max_length=300),
+               limit: int = Query(default=20, ge=1, le=50)) -> SearchResults:
+        """Full-text search over titles, summaries and article text, best match first."""
+        hits = search_library(deps.db, q, limit=limit)
+        return SearchResults(query=q, items=[
+            SearchHit(article=ArticleOut.from_row(h), snippet=h.get("snippet") or "") for h in hits])
+
+    @app.get("/api/library/conversations", response_model=list[ConversationOut], dependencies=auth)
+    def list_library_conversations() -> list[ConversationOut]:
+        return [ConversationOut(**c) for c in deps.db.list_conversations(None)]
+
+    @app.post("/api/library/chat", dependencies=auth, responses={200: {"content": {"text/event-stream": {}}}})
+    def library_chat(body: ChatRequest) -> StreamingResponse:
+        """Discuss the whole library. Same events as an article's chat; the `done` message's
+        sources carry article_id for saved items Claude drew on."""
+        require_chat()
+        tools = LibraryTools(deps.db, deps.articles_dir)
+        return answer(None, body, lambda history, question: deps.chatter.stream_library(
+            tools=tools, history=history, question=question, voice=body.voice))
 
     @app.post("/api/speak", dependencies=auth, responses={200: {"content": {"audio/wav": {}}}})
     def speak_text(body: SpeakRequest) -> Response:
