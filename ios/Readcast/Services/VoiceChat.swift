@@ -107,7 +107,7 @@ final class VoiceChat {
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playAndRecord, mode: .default,
-                                    options: [.defaultToSpeaker, .allowBluetooth, .duckOthers])
+                                    options: [.defaultToSpeaker, .allowBluetoothHFP, .duckOthers])
             try session.setActive(true)
 
             let request = SFSpeechAudioBufferRecognitionRequest()
